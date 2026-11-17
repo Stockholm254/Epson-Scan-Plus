@@ -79,140 +79,9 @@ struct Levels: Codable, Equatable {
   var normalized: Levels? { isIdentity ? nil : self }
 }
 
-/// The picture before 色阶, as the levels panel shows and reads it: each channel's counts in 256
-/// steps, as Photoshop's histogram has them, the composite the three together; and a sample of its
-/// colours for the automatic options and 对齐中性中间调.
-struct LevelsHistogram: Equatable {
-  var counts: [[Double]]
-  var samples: [RGB]
-  static let empty = LevelsHistogram(counts: [[Double]](repeating: [Double](repeating: 0, count: 256), count: 3), samples: [])
-  /// Of the composite (channel 0): the three summed; of a channel (1–3): its own.
-  func shown(_ channel: Int) -> [Double] {
-    guard channel == 0 else { return counts[max(0, min(2, channel - 1))] }
-    return (0..<256).map { counts[0][$0] + counts[1][$0] + counts[2][$0] }
-  }
-  /// From a picture before 色阶; with `curves` (and `levels`) it is the picture as shown, read back
-  /// through them, a value the levels cut to black or white put at their input end.
-  init(_ image: CGImage, curves: ToneCurves? = nil, levels: Levels? = nil) {
-    let r = ImagePipeline.shared.raster(image, maxDimension: 300)
-    let inverse = CurveInverse(curves)
-    var counts = [[Double]](repeating: [Double](repeating: 0, count: 256), count: 3)
-    var samples = [RGB]()
-    samples.reserveCapacity(r.width * r.height / 2 + 1)
-    for y in 0..<r.height {
-      for x in 0..<r.width {
-        let shown = r.pixel(x, y)
-        var c = inverse?.input(shown) ?? shown
-        if let levels, !levels.isIdentity { c = RGB(r: levels.input(c.r, 0), g: levels.input(c.g, 1), b: levels.input(c.b, 2)) }
-        for i in 0..<3 { counts[i][min(255, max(0, Int((c.values[i] * 255).rounded())))] += 1 }
-        if (x + y) % 2 == 0 { samples.append(c) }
-      }
-    }
-    self.counts = counts
-    self.samples = samples
-  }
-  init(counts: [[Double]], samples: [RGB]) { (self.counts, self.samples) = (counts, samples) }
-}
-
-/// Photoshop's 自动颜色校正选项 for 色阶's 自动 button.
-struct LevelsAutoOptions: Codable, Equatable {
-  enum Algorithm: String, Codable, CaseIterable, Identifiable {
-    /// The brightest 0.1 % in their brightest channel to white and the darkest 0.1 % in their
-    /// darkest to black, on the composite: what 影调's 自动白色、黑色 did until 0.24, the colour kept,
-    /// what ran past white brought back.
-    case whitesBlacks
-    /// The three channels' darkest and lightest together, set on the composite: the colour stays.
-    case monochromatic
-    /// Each channel's own darkest and lightest, on the channels: casts in the ends go.
-    case perChannel
-    /// The mean colour of the darkest and of the lightest pixels set as black and white.
-    case darkAndLight
-    /// The lightness's ends on the composite, and the midtone so the median lightness prints mid-grey.
-    case brightness
-    var id: String { rawValue }
-    var name: String {
-      switch self {
-      case .whitesBlacks: return "最亮、最暗的 0.1% 到白和黑"
-      case .monochromatic: return "增强单色对比度"
-      case .perChannel: return "增强每通道的对比度"
-      case .darkAndLight: return "查找深色与浅色"
-      case .brightness: return "增强亮度和对比度"
-      }
-    }
-  }
-  var algorithm = Algorithm.whitesBlacks
-  /// Clipped at each end, in percent: Photoshop's default 0.1.
-  var shadowClip = 0.1
-  var highlightClip = 0.1
-  /// 对齐中性中间调: a nearly neutral colour in the middle tones made neutral, by each channel's midtone.
-  var snapNeutralMidtones = false
-}
-
 extension Levels {
-  /// `h` set by `options`, as Photoshop's 自动 does it: what it sets starts from no levels; the
-  /// output ends are kept.
-  static func auto(_ h: LevelsHistogram, options o: LevelsAutoOptions, keepingOutput from: Levels? = nil) -> Levels {
-    var l = Levels()
-    if let from { for i in 0..<4 { (l[i].outBlack, l[i].outWhite) = (from[i].outBlack, from[i].outWhite) } }
-    func quantile(_ counts: [Double], _ p: Double) -> Double {
-      let total = counts.reduce(0, +)
-      guard total > 0 else { return p < 0.5 ? 0 : 1 }
-      // The first step holding any of them where it reaches `p` (with nothing clipped, the first
-      // and last steps anything lies in, not an empty end).
-      var run = 0.0
-      for (i, v) in counts.enumerated() where v > 0 {
-        run += v
-        if run >= total * p { return Double(i) / 255 }
-      }
-      return 1
-    }
-    let lo = o.shadowClip / 100, hi = 1 - o.highlightClip / 100
-    func ends(_ black: Double, _ white: Double) -> (Double, Double) {
-      let b = min(black, 253 / 255), w = max(white, b + 2 / 255)
-      return (b, min(1, w))
-    }
-    switch o.algorithm {
-    case .monochromatic, .whitesBlacks:
-      let all = h.shown(0)
-      (l.rgb.black, l.rgb.white) = ends(quantile(all, lo), quantile(all, hi))
-    case .perChannel:
-      for c in 0..<3 { (l[c + 1].black, l[c + 1].white) = ends(quantile(h.counts[c], lo), quantile(h.counts[c], hi)) }
-    case .darkAndLight:
-      let sorted = h.samples.sorted { ToneCurves.brightness($0) < ToneCurves.brightness($1) }
-      guard !sorted.isEmpty else { break }
-      let n = sorted.count, k0 = max(1, Int(Double(n) * max(lo, 0.0005))), k1 = max(1, Int(Double(n) * max(1 - hi, 0.0005)))
-      func mean(_ s: ArraySlice<RGB>) -> RGB { RGB((0..<3).map { c in s.reduce(0) { $0 + $1.values[c] } / Double(s.count) }) }
-      let dark = mean(sorted.prefix(k0)), light = mean(sorted.suffix(k1))
-      for c in 0..<3 { (l[c + 1].black, l[c + 1].white) = ends(dark.values[c], light.values[c]) }
-    case .brightness:
-      var lightness = [Double](repeating: 0, count: 256)
-      for s in h.samples { lightness[min(255, max(0, Int((ToneCurves.brightness(s) * 255).rounded())))] += 1 }
-      (l.rgb.black, l.rgb.white) = ends(quantile(lightness, lo), quantile(lightness, hi))
-      // The median lightness to mid-grey on screen (sRGB 118, Photoshop's 18 % grey).
-      let median = quantile(lightness, 0.5)
-      let t = (median - l.rgb.black) / max(l.rgb.white - l.rgb.black, 1e-6)
-      if t > 0.02, t < 0.98 { l.rgb.gamma = clampGamma(log(t) / log(118.0 / 255)) }
-    }
-    if o.snapNeutralMidtones { l.snapNeutral(h.samples) }
-    return l
-  }
-  /// 对齐中性中间调: the mean of the nearly neutral colours in the middle tones (after these
-  /// levels), made neutral by each channel's midtone at its own lightness.
-  mutating func snapNeutral(_ samples: [RGB]) {
-    var sum = RGB(r: 0, g: 0, b: 0), n = 0.0
-    for s in samples {
-      let v = RGB(r: value(s.r, 0), g: value(s.g, 1), b: value(s.b, 2))
-      let l = ToneCurves.brightness(v), spread = max(v.r, v.g, v.b) - min(v.r, v.g, v.b)
-      guard l > 0.2, l < 0.8, spread < 0.12 else { continue }
-      sum = RGB(r: sum.r + v.r, g: sum.g + v.g, b: sum.b + v.b)
-      n += 1
-    }
-    guard n >= 20 else { return }
-    let grey = RGB(r: sum.r / n, g: sum.g / n, b: sum.b / n)
-    setNeutral(grey)
-  }
   /// The channels' midtones set so `v`, a colour after these levels, comes out a grey of its own
-  /// lightness (灰场吸管 and 对齐中性中间调): each channel's own midtone moved to put it there.
+  /// lightness (灰场吸管): each channel's own midtone moved to put it there.
   mutating func setNeutral(_ v: RGB) {
     let target = ToneCurves.brightness(v)
     for c in 0..<3 {
@@ -233,7 +102,7 @@ extension Levels {
 /// to the levels (`ImagePipeline.levelsInput`), as shown, small, on the print's scale, 0 the
 /// automatic ends' black and 1 their white. Each channel counted over `Levels.printDomain` in steps
 /// of 1/256 (the panel's 0–255 inside), each pixel's brightest and darkest channel too; its values
-/// kept for the eyedroppers, which read what lies under them here, and the automatic options.
+/// kept for the eyedroppers, which read what lies under them here.
 struct PrintLevelsInput: Equatable {
   static let stepsPerUnit = 256.0
   static var bins: Int { Int(((Levels.printDomain.upperBound - Levels.printDomain.lowerBound) * stepsPerUnit).rounded()) }
@@ -286,51 +155,6 @@ struct PrintLevelsInput: Equatable {
     let x = min(width - 1, max(0, Int(p.x * CGFloat(width)))), y = min(height - 1, max(0, Int(p.y * CGFloat(height))))
     let i = (y * width + x) * 4
     return RGB(r: Double(values[i]), g: Double(values[i + 1]), b: Double(values[i + 2]))
-  }
-  /// Every other pixel, for 查找深色与浅色, 增强亮度和对比度 and 对齐中性中间调.
-  var samples: [RGB] {
-    stride(from: 0, to: values.count - 3, by: 8).map { RGB(r: Double(values[$0]), g: Double(values[$0 + 1]), b: Double(values[$0 + 2])) }
-  }
-}
-
-extension Levels {
-  /// 色阶 in the conversion set by `options` from `h`, as Photoshop's 自动 does it, the output ends
-  /// kept: the ends may lie past the automatic ones, a white past 1 bringing back what ran past it.
-  static func autoPrint(_ h: PrintLevelsInput, options o: LevelsAutoOptions, keepingOutput from: Levels? = nil) -> Levels {
-    var l = Levels()
-    if let from { for i in 0..<4 { (l[i].outBlack, l[i].outWhite) = (from[i].outBlack, from[i].outWhite) } }
-    let lo = o.shadowClip / 100, hi = 1 - o.highlightClip / 100
-    let domain = Levels.printDomain
-    func ends(_ black: Double, _ white: Double) -> (Double, Double) {
-      let b = min(max(domain.lowerBound, black), domain.upperBound - 0.02)
-      return (b, min(domain.upperBound, max(white, b + 2 / 255)))
-    }
-    let q = PrintLevelsInput.quantile
-    switch o.algorithm {
-    case .whitesBlacks:
-      (l.rgb.black, l.rgb.white) = ends(q(h.counts[4], lo), q(h.counts[3], hi))
-    case .monochromatic:
-      let all = h.shown(0)
-      (l.rgb.black, l.rgb.white) = ends(q(all, lo), q(all, hi))
-    case .perChannel:
-      for c in 0..<3 { (l[c + 1].black, l[c + 1].white) = ends(q(h.counts[c], lo), q(h.counts[c], hi)) }
-    case .darkAndLight:
-      let sorted = h.samples.sorted { ToneCurves.brightness($0) < ToneCurves.brightness($1) }
-      guard !sorted.isEmpty else { break }
-      let n = sorted.count, k0 = max(1, Int(Double(n) * max(lo, 0.0005))), k1 = max(1, Int(Double(n) * max(1 - hi, 0.0005)))
-      func mean(_ s: ArraySlice<RGB>) -> RGB { RGB((0..<3).map { c in s.reduce(0) { $0 + $1.values[c] } / Double(s.count) }) }
-      let dark = mean(sorted.prefix(k0)), light = mean(sorted.suffix(k1))
-      for c in 0..<3 { (l[c + 1].black, l[c + 1].white) = ends(dark.values[c], light.values[c]) }
-    case .brightness:
-      var lightness = [Double](repeating: 0, count: PrintLevelsInput.bins)
-      for s in h.samples { lightness[PrintLevelsInput.bin(ToneCurves.brightness(s))] += 1 }
-      (l.rgb.black, l.rgb.white) = ends(q(lightness, lo), q(lightness, hi))
-      let median = q(lightness, 0.5)
-      let t = (median - l.rgb.black) / max(l.rgb.white - l.rgb.black, 1e-6)
-      if t > 0.02, t < 0.98 { l.rgb.gamma = clampGamma(log(t) / log(118.0 / 255)) }
-    }
-    if o.snapNeutralMidtones { l.snapNeutral(h.samples) }
-    return l
   }
 }
 

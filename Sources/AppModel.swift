@@ -3339,12 +3339,12 @@ final class AppModel: ObservableObject {
   }
   /// 自动白色 / 黑色 for the selected frame (`ImagePipeline.autoEnds`): its brightest 0.1% just at
   /// white and its darkest just at black, from the tones the single view last counted; one edit.
-  /// 自动白色、黑色, as it was until 0.24, now 色阶's: the brightest 0.1 % in their brightest
-  /// channel to white and the darkest 0.1 % in their darkest to black, on its composite.
+  /// 自动白色、黑色 (the AI's auto_whites_blacks), from 0.24.3 色阶's 自动 set to 按最亮、最暗的通道:
+  /// the brightest channel's lightest to white and the darkest's darkest to black, as the frame changes.
   func autoWhitesBlacks() {
-    var o = LevelsAutoOptions()
-    o.algorithm = .whitesBlacks
-    autoLevelsLikePhotoshop(o)
+    guard selected != nil else { return }
+    change("自动：按最亮、最暗的通道", separate: true) { $0.endsWay = .old }
+    status = "色阶的自动：按最亮、最暗的通道 · ⌘Z 撤销"
   }
   func setSharedLevels(_ on: Bool) {
     setShared(on ? "整卷同一色阶" : "每张单独色阶", on) { $0.sharedLevels = on ? true : nil }

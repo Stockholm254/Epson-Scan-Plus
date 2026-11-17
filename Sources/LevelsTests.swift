@@ -58,31 +58,7 @@ enum LevelsTests {
       && pixel(pipe.applyCurves(nil, levels: Levels(), to: grey)) == before,
       String(format: "on the picture the black point raised to 64 takes a grey from %.3f to %.3f; no levels leave it as it was", before[0], after[0]))
 
-    // 自动, as Photoshop's options set it, on a histogram: red 20–200, green 40–220, blue 60–240.
-    var counts = [[Double]](repeating: [Double](repeating: 0, count: 256), count: 3)
-    for (ch, lo, hi) in [(0, 20, 200), (1, 40, 220), (2, 60, 240)] { for v in lo...hi { counts[ch][v] = 10 } }
-    let h = LevelsHistogram(counts: counts, samples: (0..<400).map { i in
-      let t = Double(i) / 399
-      return RGB(r: (20 + 180 * t) / 255, g: (40 + 180 * t) / 255, b: (60 + 180 * t) / 255)
-    })
-    var o = LevelsAutoOptions()
-    o.algorithm = .perChannel
-    o.shadowClip = 0
-    o.highlightClip = 0
-    let each = Levels.auto(h, options: o)
-    o.algorithm = .monochromatic
-    let mono = Levels.auto(h, options: o)
-    o.algorithm = .darkAndLight
-    let darkLight = Levels.auto(h, options: o)
-    try check(close(each.red.black * 255, 20, 1) && close(each.green.white * 255, 220, 1) && close(each.blue.black * 255, 60, 1) && each.rgb.isIdentity
-      && close(mono.rgb.black * 255, 20, 1) && close(mono.rgb.white * 255, 240, 1) && mono.red.isIdentity
-      && close(darkLight.red.black * 255, 20, 2) && close(darkLight.blue.white * 255, 240, 2),
-      "自动: each channel's own ends (增强每通道的对比度), the three's together on the composite (增强单色对比度), the darkest and lightest colours (查找深色与浅色)")
-    o.algorithm = .brightness
-    let bright = Levels.auto(h, options: o)
-    try check(!bright.rgb.isIdentity && bright.red.isIdentity && bright.rgb.gamma != 1,
-      "增强亮度和对比度 sets the composite's ends by lightness and its midtone")
-    // 灰场 / 对齐中性中间调: a warm grey made neutral, its lightness kept.
+    // 灰场: a warm grey made neutral, its lightness kept.
     var neutral = Levels()
     let warm = RGB(r: 0.62, g: 0.5, b: 0.38)
     neutral.setNeutral(warm)
@@ -110,11 +86,6 @@ enum LevelsTests {
     let whiteMap = pipe.raster(pipe.levelsClipping(printedImage, curves: nil, levels: cut, .white(0)), maxDimension: 2)
     try check(map.pixel(0, 0).r == 0 && map.pixel(1, 0).r == 1 && whiteMap.pixel(0, 0).g == 0 && whiteMap.pixel(1, 0).g == 0,
       "with ⌥ on the black point, what it cuts shows black and the rest white; on the white point, black where nothing is cut")
-    // The histogram: 256 steps a channel, the composite the three summed.
-    let hist = LevelsHistogram(tiny)
-    try check(hist.counts.count == 3 && hist.counts[0].count == 256 && hist.counts[0].reduce(0, +) == 2 && hist.counts[0][20] == 1
-      && hist.shown(0)[200] == 3 && hist.shown(2)[20] == 1,
-      "色阶's histogram counts each channel in 256 steps, the composite the three together")
     // 粘贴 and 同步 with 色阶 give it; a frame with none has none.
     var a = Adjustments(), b = Adjustments()
     b.levels = raised
@@ -174,21 +145,35 @@ enum LevelsTests {
     let sky = input.reading(at: CGPoint(x: 0.95, y: 0.5)), ramp = input.reading(at: CGPoint(x: 0.3, y: 0.5))
     try check(input.shownDomain.upperBound > 1.1 && (sky.map { $0.g > 1.05 } ?? false) && (ramp.map { $0.g < 0.6 } ?? false),
       String(format: "色阶's input is the picture before it, unclipped: its histogram runs past 255 to %.2f, the sky reads %.2f", input.shownDomain.upperBound, sky?.g ?? 0))
-    // Its 自动 by default, as 自动白色、黑色 was: the white where the sky lies, which then prints under white.
-    let auto = Levels.autoPrint(input, options: LevelsAutoOptions())
-    var levelled = skyFrame
-    levelled.printLevels = auto
-    func skyGreen(_ s: Adjustments) -> Double {
-      guard let out = pipe.render(negative, settings: s, profile: portra, analysis: analysed, negative: false) else { return -1 }
+    // 色阶's 自动 set to 按最亮、最暗的通道 (near what its 自动 button did until 0.24.3): on a frame
+    // with a deep blue sky (blue a stop and a half over red, the luminance at the ramp's top), the
+    // white at the sky's blue, which comes further under white than by luminance.
+    var bluePx = [UInt16](repeating: 65535, count: rampW * rampH * 4)
+    for y in 0..<rampH {
+      for x in 0..<rampW {
+        let e: [Double] = x >= rampW * 4 / 5 ? [0.75, 0.95, 1.6] : Array(repeating: 0.2 + Double(x) / Double(rampW * 4 / 5), count: 3)
+        for c in 0..<3 { bluePx[(y * rampW + x) * 4 + c] = UInt16(min(1, base.values[c] * pow(10, -portra.slopes.values[c] * e[c] / 2.2)) * 65535) }
+      }
+    }
+    let blueSky = CGImage(width: rampW, height: rampH, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: rampW * 8, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
+      provider: CGDataProvider(data: Data(bytes: bluePx, count: bluePx.count * 2) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    var byLight = skyFrame
+    byLight.exposure = 0
+    var byChannels = byLight
+    byChannels.endsWay = .old
+    let lightWay = pipe.analyze(blueSky, settings: byLight, profile: portra), channelWay = pipe.analyze(blueSky, settings: byChannels, profile: portra)
+    func skyBlue(_ s: Adjustments, _ a: ToneAnalysis) -> Double {
+      guard let out = pipe.render(blueSky, settings: s, profile: portra, analysis: a, negative: false) else { return -1 }
       let r = pipe.raster(out, maxDimension: 200)
       var sum = 0.0, n = 0
-      for y in 0..<r.height { for x in (r.width * 17 / 20)..<r.width { sum += r.pixel(x, y).g; n += 1 } }
+      for y in 0..<r.height { for x in (r.width * 17 / 20)..<r.width { sum += r.pixel(x, y).b; n += 1 } }
       return sum / Double(max(1, n))
     }
-    let skyBefore = skyGreen(skyFrame), skyAfter = skyGreen(levelled)
-    try check(LevelsAutoOptions().algorithm == .whitesBlacks && auto.rgb.white > 1.05 && skyBefore > 0.97 && skyAfter < skyBefore - 3 / 255,
-      String(format: "色阶's 自动 puts the brightest 0.1%% at white (%.2f, past the automatic white): the sky, %.0f on screen through the shoulder, comes further under white (%.0f)",
-        auto.rgb.white, skyBefore * 255, skyAfter * 255))
+    let blueByLight = skyBlue(byLight, lightWay), blueByChannels = skyBlue(byChannels, channelWay)
+    try check(byChannels.endsWay == .old && channelWay.high > lightWay.high + 0.1 && blueByChannels < blueByLight - 3 / 255,
+      String(format: "色阶's 自动 by the brightest and darkest channels puts the white at a deep blue sky's blue (%.2f, by luminance %.2f): its blue comes further under white (%.0f, by luminance %.0f)",
+        channelWay.high, lightWay.high, blueByChannels * 255, blueByLight * 255))
     // As a new frame has them, none: the picture as it was, to the bit.
     var identity = skyFrame
     identity.printLevels = Levels()

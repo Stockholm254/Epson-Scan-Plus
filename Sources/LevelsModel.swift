@@ -1,7 +1,7 @@
 import Foundation
 
-/// 色阶's edits, as Photoshop's Levels makes them: its points dragged or typed, its eyedroppers and
-/// its 自动. Each a step of the undo history, a drag one step (`change`). From 0.24 they are 色阶 in
+/// 色阶's edits, as Photoshop's Levels makes them: its points dragged or typed and its eyedroppers
+/// (its 自动 is the automatic ends' menu from 0.24.3, `Adjustments.endsWay`). Each a step of the undo history, a drag one step (`change`). From 0.24 they are 色阶 in
 /// the conversion (`Adjustments.printLevels`); the levels a frame was set with on the picture as
 /// shown before then (`Adjustments.levels`) and 影调's old 白色 and 黑色 stay as they were until
 /// cleared.
@@ -37,17 +37,6 @@ extension AppModel {
       changeLevels("色阶灰场", separate: true) { $0.setNeutral(after) }
       status = "灰场：这里定为中性灰，亮度不变（改的是红、绿、蓝各自的中间调）"
     }
-  }
-  /// Photoshop's 自动 with `options`, on the picture as the levels take it in; the output ends kept.
-  func autoLevelsLikePhotoshop(_ options: LevelsAutoOptions) {
-    guard let h = levelsHistogram, selected != nil else {
-      status = "在单张视图里打开这张，再点色阶的「自动」"
-      return
-    }
-    let next = Levels.autoPrint(h, options: options, keepingOutput: settings.printLevels)
-    changeLevels("自动色阶", separate: true) { $0 = next }
-    status = "自动色阶：" + options.algorithm.name + String(format: "，暗部、高光各剪切 %.2f%%", options.shadowClip)
-      + (options.snapNeutralMidtones ? "，对齐中性中间调" : "")
   }
   /// The levels set on the picture as shown before 0.24 (`Adjustments.levels`) taken off; ⌘Z brings them back.
   func clearOldLevels() {

@@ -4,19 +4,13 @@ import SwiftUI
 /// 色阶 as Photoshop's Levels lays it out: the channel (RGB, 红, 绿, 蓝) and the three eyedroppers
 /// over the histogram of the picture as it takes it in; under that the input's black, grey and
 /// white points to drag (⌥ held on black or white shows what comes out pure black or white) with
-/// their figures; the output's black and white over a gradient with theirs; then 自动, its options
-/// and 预览. From 0.24 it is in the conversion (`Adjustments.printLevels`): its histogram runs past
+/// their figures; the output's black and white over a gradient with theirs; then the eyedroppers and
+/// 预览. Its 自动 is the automatic ends' menu above it (`Adjustments.endsWay`, from 0.24.3). From 0.24 it is in the conversion (`Adjustments.printLevels`): its histogram runs past
 /// 0 and 255 as far as the frame does, and its points with it.
 struct LevelsPanel: View {
   @ObservedObject var m: AppModel
   @AppStorage("levelsChannel") private var channel = 0
-  @AppStorage("levelsAutoOptions") private var optionsData = Data()
-  @State private var showsOptions = false
   static let channelNames = ["RGB", "红", "绿", "蓝"]
-  private var options: LevelsAutoOptions {
-    get { (try? JSONDecoder().decode(LevelsAutoOptions.self, from: optionsData)) ?? LevelsAutoOptions() }
-  }
-  private func setOptions(_ o: LevelsAutoOptions) { optionsData = (try? JSONEncoder().encode(o)) ?? Data() }
   private var levels: Levels { m.settings.printLevels ?? Levels() }
   private var current: Levels.Channel { levels[channel] }
   /// The stretch drawn: 0–255 and past it as far as the frame goes, the points always in it.
@@ -34,14 +28,6 @@ struct LevelsPanel: View {
         .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
         .help("RGB：红、绿、蓝一起，三个通道各自的色阶之后再走这一层；红、绿、蓝：只调那一个通道")
         Spacer(minLength: 4)
-        Button("自动") { m.autoLevelsLikePhotoshop(options) }
-          .controlSize(.small).fixedSize().disabled(m.levelsHistogram == nil || m.isWorking)
-          .help("按旁边选项里的算法和剪切比例自动设色阶，像 Photoshop 色阶里的「自动」；输出色阶不动，可以 ⌘Z 撤销")
-        Button { showsOptions = true } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 10)) }
-          .controlSize(.small).fixedSize()
-          .help("自动颜色校正选项：算法、对齐中性中间调、两端剪切多少")
-          .accessibilityLabel("自动选项")
-          .popover(isPresented: $showsOptions, arrowEdge: .bottom) { optionsForm }
       }
       LevelsHistogramView(counts: (m.levelsHistogram ?? .empty).shown(channel), channel: channel,
         black: current.black, white: current.white, domain: domain)
@@ -116,35 +102,6 @@ struct LevelsPanel: View {
   private func figure(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ format: String, _ set: @escaping (Double) -> Void) -> some View {
     ValueField(title: title, text: String(format: format, value), value: value, range: range, set: set)
       .frame(minWidth: 34, alignment: .trailing)
-  }
-  private var optionsForm: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("自动颜色校正选项").font(.system(size: 12, weight: .semibold))
-      Picker("算法", selection: Binding(get: { options.algorithm }, set: { var o = options; o.algorithm = $0; setOptions(o) })) {
-        ForEach(LevelsAutoOptions.Algorithm.allCases) { Text($0.name).tag($0) }
-      }
-      .pickerStyle(.radioGroup).font(.system(size: 11))
-      Toggle("对齐中性中间调", isOn: Binding(get: { options.snapNeutralMidtones }, set: { var o = options; o.snapNeutralMidtones = $0; setOptions(o) }))
-        .font(.system(size: 11))
-      HStack {
-        Text("剪切：阴影").font(.system(size: 11))
-        ValueField(title: "阴影剪切", text: String(format: "%.2f%%", options.shadowClip), value: options.shadowClip, range: 0...9.99) { v in
-          var o = options; o.shadowClip = v; setOptions(o)
-        }
-        Text("高光").font(.system(size: 11))
-        ValueField(title: "高光剪切", text: String(format: "%.2f%%", options.highlightClip), value: options.highlightClip, range: 0...9.99) { v in
-          var o = options; o.highlightClip = v; setOptions(o)
-        }
-      }
-      Text("增强单色对比度：三个通道一起定两端，颜色不变。增强每通道的对比度：各通道各自定两端，两端的偏色去掉。查找深色与浅色：最暗、最亮那些像素的平均颜色定为黑和白。增强亮度和对比度：按亮度定两端，中间调让中等亮度落在中灰。对齐中性中间调：再把中间调里接近中性的颜色调成中性。剪切：两端各有多少像素切成纯黑、纯白。下次点「自动」按这里的选择。")
-        .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(width: 300, alignment: .leading)
-      HStack {
-        Button("恢复默认") { setOptions(LevelsAutoOptions()) }.controlSize(.small)
-        Spacer()
-        Button("应用") { m.autoLevelsLikePhotoshop(options); showsOptions = false }.controlSize(.small).keyboardShortcut(.defaultAction)
-      }
-    }
-    .padding(14)
   }
 }
 
