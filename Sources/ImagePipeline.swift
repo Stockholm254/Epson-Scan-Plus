@@ -1964,9 +1964,9 @@ struct ExportMetadata {
     if let date { exif[kCGImagePropertyExifDateTimeDigitized] = date }
     var iptc: [CFString: Any] = [
       kCGImagePropertyIPTCObjectName: title, kCGImagePropertyIPTCCaptionAbstract: description,
-      kCGImagePropertyIPTCKeywords: keywords, kCGImagePropertyIPTCOriginatingProgram: "Light Through",
-      kCGImagePropertyIPTCProgramVersion: software.replacingOccurrences(of: "Light Through ", with: ""),
-      kCGImagePropertyIPTCSource: scanner.map { "\($0.make) \($0.model)" } ?? "Light Through",
+      kCGImagePropertyIPTCKeywords: keywords, kCGImagePropertyIPTCOriginatingProgram: "Film Through",
+      kCGImagePropertyIPTCProgramVersion: software.replacingOccurrences(of: "Film Through ", with: ""),
+      kCGImagePropertyIPTCSource: scanner.map { "\($0.make) \($0.model)" } ?? "Film Through",
     ]
     var png: [CFString: Any] = [
       kCGImagePropertyPNGTitle: title, kCGImagePropertyPNGDescription: description,
