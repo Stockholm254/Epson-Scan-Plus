@@ -2,7 +2,7 @@
 
 最新的在最前。各版本开头「打开 `Epson-Scan-plus-v0.4.x/…`」指作者本机的发布目录；0.3.1 及以前的名称是 Film Desk。
 
-## 下一版
+## 0.26.0 改名为 Film Through
 
 - **改名为 Film Through**：Light Through 改叫 Film Through（窗口、菜单、导出文件里写的软件名、磁盘映像、更新包和「应用程序」里的文件名）。
   - 「应用程序」里叫 Light Through 或 Epson Scan plus 的这个 App，更新以后第一次打开会把自己改名为 Film Through 再重新打开；旁边已经有 Film Through 时不动。
