@@ -76,7 +76,7 @@ enum MCPTools {
       "vibrance": number("自然饱和度（像 Lightroom）：只加不太鲜艳的颜色，肤色加得少，-1 到 1", -1...1),
       "levels": ["type": "object", "description": "色阶（像 Photoshop 的色阶，0.24 起在转换里，在白平衡、对比度、饱和度之后，高光、阴影、肩部和剪切之前）：{通道: {input_black, midtone, input_white, output_black, output_white}}，通道是 rgb red green blue（各通道先起作用，再走 rgb）；输入、输出按 0–255，0 和 255 是自动两端定出的黑和白，input_white 可以大于 255（把冲过白的拉回来，以前白色往负的作用），input_black 可以小于 0；midtone 是 gamma，1 不变，大于 1 变亮。只改给出的项。例：{\"rgb\": {\"input_white\": 300}}"],
       "colour_mixer": ["type": "object", "description": "混色器（像 Lightroom 的 HSL），和 App 里「混色器」一节一样：{颜色: {hue, saturation, luminance}}，颜色是 红 橙 黄 绿 浅绿 蓝 紫 洋红（或 red orange yellow green aqua blue purple magenta），各 -1 到 1，hue 1 是转 30°；只改给出的颜色和项，其余不动，设 0 就是不改。例：{\"黄\": {\"hue\": -0.5}, \"绿\": {\"hue\": -1}}"],
-      "auto_whites_blacks": ["type": "boolean", "description": "把色阶的「自动」设成「按最亮、最暗的通道」（以前的自动白色、黑色）：最亮的通道到白、最暗的到黑，跟着画面实时算，饱和的颜色也收进画面里"],
+      "auto_whites_blacks": ["type": "boolean", "description": "把色阶的「自动」设成「按最亮、最暗的通道」（以前的自动白色、黑色）：最亮的通道到白、最暗的到黑，跟着画面实时算，整张以最亮的颜色为准，饱和的蓝天更深，整张也更暗一些"],
     ]),
     Tool(name: "pick_film_base", description: "在指定位置取片基（只应点在未曝光的橙色片基上，例如画面边缘的片间）；会关闭自动白平衡以保留取样。", properties: point, required: ["x", "y"]),
     Tool(name: "auto_straighten", description: "自动拉直选中的这张，像 Lightroom 裁切里的「自动」：在画面里找地平线（在本机用 macOS 的视觉框架），按它放平，③ 的裁切留在画面上；找不到清楚的地平线时不改动，说明原因。用 select_by_marks 选了几张时，每张按自己的地平线。地平线本来就该是斜的照片（有意的倾斜构图）不要用。可用 undo 撤销。", properties: [:]),

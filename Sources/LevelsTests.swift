@@ -147,7 +147,8 @@ enum LevelsTests {
       String(format: "色阶's input is the picture before it, unclipped: its histogram runs past 255 to %.2f, the sky reads %.2f", input.shownDomain.upperBound, sky?.g ?? 0))
     // 色阶's 自动 set to 按最亮、最暗的通道 (near what its 自动 button did until 0.24.3): on a frame
     // with a deep blue sky (blue a stop and a half over red, the luminance at the ramp's top), the
-    // white at the sky's blue, which comes further under white than by luminance.
+    // white at the sky's blue: its blue stays under white either way (the shoulder keeps colour),
+    // but its red and green come down, the sky deeper and more saturated than by luminance.
     var bluePx = [UInt16](repeating: 65535, count: rampW * rampH * 4)
     for y in 0..<rampH {
       for x in 0..<rampW {
@@ -167,12 +168,12 @@ enum LevelsTests {
       guard let out = pipe.render(blueSky, settings: s, profile: portra, analysis: a, negative: false) else { return -1 }
       let r = pipe.raster(out, maxDimension: 200)
       var sum = 0.0, n = 0
-      for y in 0..<r.height { for x in (r.width * 17 / 20)..<r.width { sum += r.pixel(x, y).b; n += 1 } }
+      for y in 0..<r.height { for x in (r.width * 17 / 20)..<r.width { let p = r.pixel(x, y); sum += (p.r + p.g) / 2; n += 1 } }
       return sum / Double(max(1, n))
     }
     let blueByLight = skyBlue(byLight, lightWay), blueByChannels = skyBlue(byChannels, channelWay)
-    try check(byChannels.endsWay == .old && channelWay.high > lightWay.high + 0.1 && blueByChannels < blueByLight - 3 / 255,
-      String(format: "色阶's 自动 by the brightest and darkest channels puts the white at a deep blue sky's blue (%.2f, by luminance %.2f): its blue comes further under white (%.0f, by luminance %.0f)",
+    try check(byChannels.endsWay == .old && channelWay.high > lightWay.high + 0.1 && blueByChannels < blueByLight - 8 / 255,
+      String(format: "色阶's 自动 by the brightest and darkest channels puts the white at a deep blue sky's blue (%.2f, by luminance %.2f): its red and green come down, the sky deeper (%.0f, by luminance %.0f)",
         channelWay.high, lightWay.high, blueByChannels * 255, blueByLight * 255))
     // As a new frame has them, none: the picture as it was, to the bit.
     var identity = skyFrame
