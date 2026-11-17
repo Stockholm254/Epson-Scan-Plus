@@ -1582,6 +1582,14 @@ final class AppModel: ObservableObject {
     }
   }
   func select(_ id: UUID) {
+    // Its picture made ahead (`prepareAhead`): the window's update for it waits until the picture,
+    // put on the canvas in `showPreparedNow`, has gone to the screen.
+    if selectedID != id, preparedHolds(for: id) { windowGate.deferThisTurn(upTo: 0.06) }
+    // On the light table, the update for the frame waits for its curves' histograms, worked out
+    // off the main thread (`tableHistograms`), so that they come with it; nothing to wait for, it
+    // goes on as soon as the turn is committed.
+    let onTable = selectedID != id && !singleView
+    if onTable { windowGate.deferThisTurn(upTo: 0.05) }
     if selectedID != id {
       fitView()
       editRegionLock = nil
@@ -1590,6 +1598,7 @@ final class AppModel: ObservableObject {
     // holder's picture stays the holder's.
     selectedID = id
     refresh()
+    if onTable && !tableHistogramsPending { windowGate.releaseDeferred() }
   }
   func setRect(_ id: UUID, rect: NormalRect) {
     guard let i = frames.firstIndex(where: { $0.id == id }), rect.width > 0.005, rect.height > 0.005
@@ -4136,6 +4145,8 @@ final class AppModel: ObservableObject {
     let r = ImagePipeline.shared.raster(image, maxDimension: 250)
     let inverse = CurveInverse(curves)
     func bin(_ v: Double) -> Int { min(63, max(0, Int(v * 63))) }
+    // A pixel's channel without the array `values` makes (three a pixel, most of the time here).
+    func part(_ p: RGB, _ i: Int) -> Double { i == 0 ? p.r : i == 1 ? p.g : p.b }
     var hist = [Double](repeating: 0, count: 64)
     var channels = [[Double]](repeating: [Double](repeating: 0, count: 64), count: 3)
     for y in 0..<r.height {
@@ -4146,10 +4157,10 @@ final class AppModel: ObservableObject {
         hist[bin(l)] += 1
         for i in 0..<3 {
           guard let inverse else {
-            channels[i][bin(c.values[i])] += 1
+            channels[i][bin(part(c, i))] += 1
             continue
           }
-          let span = inverse.span(i, shown.values[i])
+          let span = inverse.span(i, part(shown, i))
           let from = bin(span.lowerBound), to = bin(span.upperBound)
           for b in from...to { channels[i][b] += 1 / Double(to - from + 1) }
         }
@@ -4295,6 +4306,7 @@ final class AppModel: ObservableObject {
     var request = singleRequest(frame, token: token)
     // The frame a picture was made ahead for (`prepareAhead`): what it reads, to tell whether it holds.
     if preparedFor == frame.id { request.ready = request.original ? rawReadyKey(frame) : readyKey(request, frame) }
+    showPreparedNow(request)
     wantedLock.lock()
     wantedSingle = request
     let queued = singleQueued
@@ -4671,6 +4683,8 @@ final class AppModel: ObservableObject {
           if newest { side.finished = token }
           self.besidePicture = side
           self.catchUp()
+          // What it measured beside the picture is here: the window's update held for it goes on.
+          self.windowGate.releaseDeferred()
           // Analysed a step behind while the slider moved: made again once it has stopped, if
           // nothing newer came.
           if behind, newest {
@@ -4709,6 +4723,45 @@ final class AppModel: ObservableObject {
       range!.screen = ImagePipeline.shared.screenCounts(output)
     }
     return (hist, thumbnail, range, levels)
+  }
+  /// Main thread, as the frame is asked for: its picture made ahead (`prepareAhead`), if it is made
+  /// already, put on the canvas at once and sent to the screen, rather than after the window has
+  /// been updated for the new frame (some 60–80 ms with ③'s sections open, the picture waiting
+  /// behind it until then). Left where it is for the render, which takes it and does the rest as
+  /// before (the same picture, so the canvas is not given it again).
+  private func showPreparedNow(_ r: SingleRender) {
+    guard let key = r.ready, !r.original, !r.edit, !r.composing, singleView else { return }
+    let ready = prepareLock.withLock { () -> Prepared? in
+      guard let made = prepared, made.key == key, made.overview === r.overview else { return nil }
+      return made
+    }
+    guard let ready else { return }
+    var shown = r.frame.adjustments
+    if r.bypassed { shown.curves = nil }
+    if r.levelsOff { shown.levels = nil }
+    ScreenCopy.keep(ready.screen, of: ready.output)
+    shownCurves = r.negative ? nil : shown.curves
+    shownFrameID = r.frame.id
+    showOnCanvas(canvasPicture(ready.output, shown, negative: r.negative))
+    preparedShownEarly += 1
+  }
+  /// How many frames' pictures went on the canvas before the window caught up (`showPreparedNow`).
+  private(set) var preparedShownEarly = 0
+  /// The picture made ahead let go of, as if none had been: for the tests of a frame whose own
+  /// picture is still to be made.
+  func forgetMadeAhead() {
+    prepareLock.withLock { (prepared, preparedRaw, preparing) = (nil, nil, nil) }
+    preparedFor = nil
+  }
+  /// Whether the frame `id` about to be chosen in the single view has its picture made ahead, done
+  /// and still what it reads now (`readyKey`), so that `showPreparedNow` will show it: only then
+  /// is the window's update held for it. A stale one is not shown, and the film strip's picture of
+  /// the frame stands in at once, as it did.
+  private func preparedHolds(for id: UUID) -> Bool {
+    guard singleView, !showsOriginal, !editingSingle, !composing, preparedFor == id, let frame = frames.first(where: { $0.id == id }) else { return false }
+    let made = prepareLock.withLock { prepared.map { ($0.key, $0.overview) } }
+    guard let made, made.1 === overview else { return false }
+    return made.0 == readyKey(singleRequest(frame, token: 0), frame)
   }
   /// On the render queue: the picture made ahead for `r`, if it is what `r` reads, waited for while
   /// it is still being made (it is further on than a render begun now).
@@ -5083,13 +5136,31 @@ final class AppModel: ObservableObject {
       was.picture === picture || (unfaced != nil && was.unfaced == unfaced)
     {
       tableHistogramsOf = (f.id, picture, unfaced, curves)
+      if tableHistogramsPending { tableHistogramsToken += 1; tableHistogramsPending = false }
       return
     }
     tableHistogramsOf = (f.id, picture, unfaced, curves)
-    (histogram, channelHistograms) = Self.histograms(picture, curves: curves)
     // 色阶 is the single view's: its input is read there.
     levelsHistogram = nil
+    // Worked out off the main thread (some 15–40 ms of it at each frame chosen on the table), the
+    // window's update for the frame held for them (`select`), so that they come in it.
+    tableHistogramsToken += 1
+    tableHistogramsPending = true
+    let token = tableHistogramsToken, id = f.id
+    histogramQueue.async { [weak self] in
+      let made = Self.histograms(picture, curves: curves)
+      DispatchQueue.main.async {
+        guard let self, self.tableHistogramsToken == token else { return }
+        self.tableHistogramsPending = false
+        if self.selectedID == id, !self.singleView { (self.histogram, self.channelHistograms) = made }
+        self.windowGate.releaseDeferred()
+      }
+    }
   }
+  private let histogramQueue = DispatchQueue(label: "epscan.table-histograms", qos: .userInitiated)
+  /// The table's histograms asked for last, and whether they are still being worked out.
+  private var tableHistogramsToken = 0
+  private(set) var tableHistogramsPending = false
   private var thumbnailsWaiting: Bool {
     wantedLock.lock()
     defer { wantedLock.unlock() }

@@ -64,8 +64,66 @@ final class WindowGate: ObservableObject {
     heldWhileHolding = false
     send(CACurrentMediaTime())
   }
+  /// Held until the screen has been sent what this turn changed (`afterCommit`): a frame's picture
+  /// made ahead goes on the canvas first and shows at once, the window's update for the new frame
+  /// (some 60–80 ms with ③'s sections open) after it, where the picture waited behind it.
+  private var deferring = false
+  private var heldWhileDeferring = false
+  /// This turn's updates held until Core Animation has committed it, and then until `releaseDeferred`
+  /// or `upTo` seconds more, so that what the render measures beside the picture (its histograms,
+  /// range, the strip's copy) comes in the same update as the new frame's settings: one update of
+  /// the window for the frame, not two (some 40 ms of the main thread each).
+  func deferThisTurn(upTo extra: CFTimeInterval = 0) {
+    guard !deferring else { return }
+    deferring = true
+    deferToken += 1
+    let token = deferToken
+    // Before the run loop waits, after Core Animation's own commit there (ordered 2 000 000).
+    let after = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_100_000) { [weak self] _, _ in
+      guard let self, self.deferToken == token else { return }
+      self.committedWhileDeferring = true
+      if extra <= 0 || self.releasedEarly { return self.endDeferring() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + extra) { [weak self] in
+        guard let self, self.deferToken == token else { return }
+        self.endDeferring()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), after, .commonModes)
+  }
+  /// What was held for (`deferThisTurn`) is here: the window updated once what this turn changed
+  /// (the picture, put on the canvas just before) has gone to the screen.
+  func releaseDeferred() {
+    guard deferring else { return }
+    guard committedWhileDeferring else { releasedEarly = true; return }
+    let token = deferToken
+    let after = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_100_000) { [weak self] _, _ in
+      guard let self, self.deferToken == token else { return }
+      self.endDeferring()
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), after, .commonModes)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+  private var deferToken = 0
+  private var committedWhileDeferring = false, releasedEarly = false
+  private func endDeferring() {
+    guard deferring else { return }
+    deferring = false
+    committedWhileDeferring = false
+    releasedEarly = false
+    deferToken += 1
+    guard heldWhileDeferring else { return }
+    heldWhileDeferring = false
+    send(CACurrentMediaTime())
+    // Updated in the run loop's next turn, not after it has waited for something else.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
   private func changed(dragging: Bool) {
     let now = CACurrentMediaTime()
+    if deferring {
+      held += 1
+      heldWhileDeferring = true
+      return
+    }
     if now < holdUntil {
       held += 1
       heldWhileHolding = true

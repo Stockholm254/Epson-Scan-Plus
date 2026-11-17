@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// The window's gate (`WindowGate`): a change on its own reaches the window at once; a slider's
 /// steps, 60 a second, reach it about ten times a second, the last of them always.
@@ -63,5 +63,93 @@ enum WindowGateTests {
     pump(WindowGate.holdStep + 0.15)
     try check(whileHeld == 0 && onRelease == 1 && gate.sent - sent == 1 && !gate.holding,
       "a curve's point dragged holds the window until it is let go, then updates it once; an unfinished drag lets go by itself")
+
+    // A turn deferred (`deferThisTurn`): its changes reach the window once the turn has been
+    // committed, as one update; held for more, until `releaseDeferred` or the time given.
+    pump(0.3)
+    sent = gate.sent
+    gate.deferThisTurn()
+    model.change { $0.exposure = 0.4 }
+    model.change { $0.exposure = 0.5 }
+    let inTurn = gate.sent - sent
+    pump(0.05)
+    try check(inTurn == 0 && gate.sent - sent == 1, "a deferred turn's changes reach the window after it, once (\(inTurn) in the turn, \(gate.sent - sent) after)")
+    sent = gate.sent
+    gate.deferThisTurn(upTo: 0.3)
+    model.change { $0.exposure = 0.6 }
+    pump(0.08)
+    let beforeRelease = gate.sent - sent
+    gate.releaseDeferred()
+    pump(0.05)
+    try check(beforeRelease == 0 && gate.sent - sent == 1, "held for more, it goes on as soon as it is released")
+    sent = gate.sent
+    gate.deferThisTurn(upTo: 0.1)
+    model.change { $0.exposure = 0.7 }
+    pump(0.04)
+    let early = gate.sent - sent
+    pump(0.2)
+    try check(early == 0 && gate.sent - sent == 1, "and, never released, after the time given")
+
+    // The light table's curves histograms: worked out off the main thread as a frame is chosen,
+    // the window's update waiting for them, the same as worked out the way they were before.
+    func pattern(_ seed: Int) -> CGImage {
+      let w = 300, h = 200
+      var bytes = [UInt8](repeating: 255, count: w * h * 4)
+      var s = UInt32(seed)
+      for i in 0..<(w * h) {
+        for c in 0..<3 {
+          s = s &* 1103515245 &+ 12345
+          bytes[i * 4 + c] = UInt8(truncatingIfNeeded: Int((s >> 16) & 0x7F) + c * 30 + (i % w) / 4)
+        }
+      }
+      let ctx = CGContext(data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+      return ctx.makeImage()!
+    }
+    /// The histograms worked out as until 0.26, each pixel's channels through its `values`.
+    func before(_ image: CGImage, curves: ToneCurves?) -> ([Double], [[Double]]) {
+      let r = ImagePipeline.shared.raster(image, maxDimension: 250)
+      let inverse = CurveInverse(curves)
+      func bin(_ v: Double) -> Int { min(63, max(0, Int(v * 63))) }
+      var hist = [Double](repeating: 0, count: 64)
+      var channels = [[Double]](repeating: [Double](repeating: 0, count: 64), count: 3)
+      for y in 0..<r.height {
+        for x in 0..<r.width {
+          let shown = r.pixel(x, y)
+          let c = inverse?.input(shown) ?? shown
+          hist[bin(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)] += 1
+          for i in 0..<3 {
+            guard let inverse else { channels[i][bin(c.values[i])] += 1; continue }
+            let span = inverse.span(i, shown.values[i])
+            let from = bin(span.lowerBound), to = bin(span.upperBound)
+            for b in from...to { channels[i][b] += 1 / Double(to - from + 1) }
+          }
+        }
+      }
+      let maxBin = hist.max() ?? 1, maxChannel = channels.joined().max() ?? 1
+      return (hist.map { $0 / max(1, maxBin) }, channels.map { $0.map { $0 / max(1, maxChannel) } })
+    }
+    var bend = ToneCurves()
+    bend.rgb.points = [CurvePoint(x: 0, y: 0.1), CurvePoint(x: 0.5, y: 0.4), CurvePoint(x: 1, y: 0.9)]
+    bend.blue.points = [CurvePoint(x: 0, y: 0), CurvePoint(x: 0.3, y: 0.3), CurvePoint(x: 0.6, y: 0.3), CurvePoint(x: 1, y: 1)]
+    let pictures = (1...3).map(pattern)
+    let same = [nil, bend].allSatisfy { curves in
+      let a = AppModel.histograms(pictures[0], curves: curves), b = before(pictures[0], curves: curves)
+      return a.0 == b.0 && a.1 == b.1
+    }
+    try check(same, "the curves' histograms come out bit for bit as they did, with curves and without")
+    for (f, picture) in zip(model.frames, pictures) { model.thumbnails[f.id] = picture }
+    model.singleView = false
+    model.select(model.frames[0].id)
+    pump(0.3)
+    sent = gate.sent
+    model.select(model.frames[2].id)
+    let pendingAtOnce = model.tableHistogramsPending, sentAtOnce = gate.sent - sent
+    for _ in 0..<40 where model.tableHistogramsPending { pump(0.02) }
+    pump(0.05)
+    let expected = AppModel.histograms(pictures[2], curves: model.frames[2].adjustments.curves)
+    try check(pendingAtOnce && sentAtOnce == 0 && !model.tableHistogramsPending && model.histogram == expected.0 && model.channelHistograms == expected.1
+      && gate.sent - sent >= 1,
+      "on the light table a frame's curves histograms are worked out off the main thread, the window updated after them (\(gate.sent - sent) updates)")
   }
 }

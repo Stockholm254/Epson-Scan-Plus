@@ -280,6 +280,8 @@ enum ContactPageTests {
         "turned again while still turning, the picture turns on from where it is to the new angle")
       // A frame chosen while its own picture is still being made: the film strip's picture of it
       // slides in meanwhile, and its own fades in over that once it is here.
+      // Its picture not made ahead (from 0.26.1 one made ahead shows at once, `showPreparedNow`).
+      model.forgetMadeAhead()
       canvas.lastPictureMove = 0
       let standInFrom = model.displayed
       press(124)
@@ -291,7 +293,8 @@ enum ContactPageTests {
       canvas.display()
       let cameUp = canvas.layer?.animation(forKey: kCATransition) as? CATransition
       try check(stoodIn && canvas.interimShown == nil && canvas.interimFace() == nil && cameUp?.type == .fade && abs((cameUp?.duration ?? 0) - 0.2) < 0.01,
-        "a frame chosen while its picture is made shows the film strip's picture of it at once, its own fading in over it")
+        "a frame chosen while its picture is made shows the film strip's picture of it at once, its own fading in over it"
+          + (stoodIn ? "" : " (stood in \(canvas.interimShown != nil) as \(standIn != nil))") + (cameUp?.type == .fade ? "" : " (came up \(cameUp?.type.rawValue ?? "without a transition"))"))
       press(123)
       for _ in 0..<50 where model.rendering { settle(0.1) }
       canvas.display()

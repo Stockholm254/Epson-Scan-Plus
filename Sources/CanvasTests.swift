@@ -392,11 +392,16 @@ enum CanvasTests {
     model.select(model.frames[1].id)
     for _ in 0..<40 where model.rendering { settle(0.1) }
     settle(0.8)
-    let takenBefore = model.preparedTaken
+    let takenBefore = model.preparedTaken, earlyBefore = model.preparedShownEarly, sentBefore = model.windowGate.sent
     model.select(model.frames[2].id)
+    // On the canvas as it is chosen, the window's update for it after the picture has gone to the screen.
+    let shownAtOnce = model.shownFrameID == model.frames[2].id && model.preparedShownEarly == earlyBefore + 1
+    let heldAtOnce = model.windowGate.sent == sentBefore
     for _ in 0..<40 where model.rendering { settle(0.1) }
     try check(model.preparedTaken == takenBefore + 1 && model.shownFrameID == model.frames[2].id,
       "going on to the next frame shows the picture made ahead while the one before was looked at (\(model.preparedTaken - takenBefore) taken)")
+    try check(shownAtOnce && heldAtOnce && model.windowGate.sent > sentBefore,
+      "and puts it on the canvas as the frame is chosen, the window updated after it, not before")
     // ①'s raw picture too.
     model.page = .capture
     model.select(model.frames[0].id)
