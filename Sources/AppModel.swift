@@ -2536,7 +2536,31 @@ final class AppModel: ObservableObject {
   /// The roll has pictures read from a camera's sensor, which can have the copy light's crosstalk
   /// taken out; and whether they have.
   var hasSensorPictures: Bool { frames.contains { $0.sensorRead == true } }
-  var crosstalkRemoved: Bool { frames.contains { $0.sensorRead == true && $0.crosstalk != nil } }
+  var crosstalkRemoved: Bool { rollMix != nil }
+  /// The RGB light's crosstalk the roll's pictures from the sensor are read through; nil under a
+  /// white light (翻拍灯 白光), where they are read as the sensor read them, or a slide in its
+  /// camera's colour.
+  var rollMix: Crosstalk? { frames.first { $0.sensorRead == true && $0.crosstalk != nil && $0.crosstalk?.camera == nil }?.crosstalk }
+  /// How frame `f`'s pixels are read from the sensor under the roll's copy light, divided by the
+  /// flat `flatID` names: through `mix`, an RGB light's crosstalk; under a white light (nil), a
+  /// slide in its camera's colour (`cameraReading`), a negative as the sensor read it, its base
+  /// dividing out the light and the sensor's balance alike. Nil for a picture not from a sensor.
+  func reading(for f: FilmFrame, mix: Crosstalk?, flatID: String?) -> Crosstalk? {
+    guard f.sensorRead == true else { return nil }
+    if let mix { return mix }
+    return f.adjustments.isSlide ? cameraReading(for: f, flatID: flatID) : nil
+  }
+  /// A slide under a white light, read in its camera's colour (`CameraColour.reading`): white at the
+  /// light as the blank frame of its flat field `flatID` reads it, else at D65. Nil for a camera
+  /// not in the table.
+  func cameraReading(for f: FilmFrame, flatID: String?) -> Crosstalk? {
+    guard let model = f.camera ?? CameraColour.model(of: originalCapture(f)) else { return nil }
+    let profile = flatID.flatMap { id in id == Self.noFlat ? nil : rollFlats.first { $0.id == id } }
+    if let profile, let white = CameraColour.white(cells: profile.cells) {
+      return CameraColour.reading(model: model, white: white, whiteName: "平场「\(profile.name)」的灯光")
+    }
+    return CameraColour.reading(model: model, white: nil, whiteName: "日光 D65（没有平场）")
+  }
   /// The roll's 去串色 not as its calibrated preset was made with: its slopes and neutral then hold
   /// for another reading of the same film, and the colour drifts with the brightness. What to do,
   /// or nil when they agree, are not known, or the calibration is not in use.
@@ -2607,7 +2631,15 @@ final class AppModel: ObservableObject {
     let affected = frames.indices.filter { frames[$0].adjustments.isSlide != on }
     guard !affected.isEmpty else { return }
     recordEdit(on ? "反转片" : "负片")
-    for i in affected { frames[i].adjustments.setReversal(on) }
+    // Under a white light a slide is read in its camera's colour, a negative as the sensor read it.
+    let mix = rollMix
+    for i in affected {
+      frames[i].adjustments.setReversal(on)
+      if mix == nil, frames[i].sensorRead == true {
+        let to = reading(for: frames[i], mix: nil, flatID: frames[i].flatID)
+        if to != frames[i].crosstalk { relight(i, crosstalk: to, flatID: frames[i].flatID) }
+      }
+    }
     status = (on ? "按反转片转换" : "按负片转换") + " · \(affected.count) 张"
     updateRollBase()
     updateRollSlopes()
@@ -2627,23 +2659,29 @@ final class AppModel: ObservableObject {
   /// it was lit (the old flat field), mixed again, and taken through the new: a base picked where it
   /// was picked, the others (a grey, a white, the roll's base) taken at the frame's middle. The bases
   /// at the edges are looked for again.
+  ///
+  /// Off is a white light (翻拍灯 白光): negatives as the sensor read them, slides in their
+  /// camera's colour (`reading(for:mix:flatID:)`).
   func removeCrosstalk(_ on: Bool) {
     let light = preferences.lightCalibration
-    let to: Crosstalk? = on ? light?.crosstalk ?? .measured : nil
+    let mix: Crosstalk? = on ? light?.crosstalk ?? .measured : nil
+    func to(_ f: FilmFrame) -> Crosstalk? { reading(for: f, mix: mix, flatID: f.flatID) }
     // A picture divided by a blank frame keeps it, read the new way.
-    func flatTo(_ f: FilmFrame) -> FlatField? { resolvedFlat(f.flatID, crosstalk: to) }
-    let affected = frames.indices.filter { frames[$0].sensorRead == true && (frames[$0].crosstalk != to || frames[$0].flatField != flatTo(frames[$0])) }
+    func flatTo(_ f: FilmFrame) -> FlatField? { resolvedFlat(f.flatID, crosstalk: to(f)) }
+    let affected = frames.indices.filter { frames[$0].sensorRead == true && (frames[$0].crosstalk != to(frames[$0]) || frames[$0].flatField != flatTo(frames[$0])) }
     preferences.removeCrosstalk = on
     guard !affected.isEmpty, !isWorking else { return }
-    recordEdit(on ? "去串色" : "保留串色")
-    var flattened = false
+    recordEdit(on ? "翻拍灯：RGB 三色" : "翻拍灯：白光")
+    var flattened = false, coloured = 0
     for i in affected {
       flattened = flattened || flatTo(frames[i]) != nil
-      relight(i, crosstalk: to, flatID: frames[i].flatID)
+      let target = to(frames[i])
+      if target?.camera != nil { coloured += 1 }
+      relight(i, crosstalk: target, flatID: frames[i].flatID)
     }
     reshareRollBases()
     status = on ? (!flattened ? "已去掉翻拍光源的串色 · \(affected.count) 张" : "已去掉翻拍光源的串色和明暗不匀 · \(affected.count) 张")
-      : "已保留串色 · \(affected.count) 张"
+      : "翻拍灯：白光 · \(affected.count) 张" + (coloured > 0 ? "，其中 \(coloured) 张反转片按相机的色彩读" : "，按传感器读数")
     updateRollBase()
     updateRollSlopes()
     refresh()
@@ -2657,7 +2695,9 @@ final class AppModel: ObservableObject {
   /// field), mixed again, and taken through the new; a base picked where it was picked, a grey where
   /// it was picked (the frame's middle when that is not known), the roll's base at the middle. Its
   /// edges are looked at again.
-  func relight(_ i: Int, crosstalk to: Crosstalk?, flatID: String?) {
+  /// A slide in its camera's colour takes its white from the flat: with another flat, another white.
+  func relight(_ i: Int, crosstalk given: Crosstalk?, flatID: String?) {
+    let to = given?.camera != nil ? cameraReading(for: frames[i], flatID: flatID) ?? given : given
     let flatTo = resolvedFlat(flatID, crosstalk: to)
     let from = frames[i].crosstalk, flatFrom = frames[i].flatField
     func moved(_ v: RGB?, at p: CGPoint) -> RGB? { v.map { Self.relit($0, at: p, from: (from, flatFrom), to: (to, flatTo)) } }

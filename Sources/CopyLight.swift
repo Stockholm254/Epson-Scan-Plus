@@ -14,6 +14,14 @@ extension ImagePipeline {
     var ci = CIImage(cgImage: image, options: [.colorSpace: NSNull()])
     if let crosstalk {
       let k = crosstalk.inverse, least = 1.0 / 65535
+      // A white light's camera colour: each channel held where the first clips at the light's
+      // balance, so what lies past the sensor's white comes out white (`Crosstalk.ceiling`).
+      if let c = crosstalk.ceiling, c.count == 3 {
+        ci = ci.applyingFilter("CIColorClamp", parameters: [
+          "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
+          "inputMaxComponents": CIVector(x: c[0], y: c[1], z: c[2], w: 1),
+        ])
+      }
       ci = ci.applyingFilter("CIColorMatrix", parameters: [
         "inputRVector": CIVector(x: k[0], y: k[1], z: k[2], w: 0),
         "inputGVector": CIVector(x: k[3], y: k[4], z: k[5], w: 0),

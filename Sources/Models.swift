@@ -186,9 +186,17 @@ struct LightCalibration: Codable, Equatable {
 /// row each camera channel and a column each light, each light read as 1 in its own channel.
 /// Light adds up, so the mix is undone exactly in the linear readings, before the film base
 /// divides them out; a density mix only comes near it. Under white light, whose spectrum is
-/// continuous, no such matrix holds.
+/// continuous, no such matrix holds; a slide copied under one is read through its camera's colour
+/// instead (`camera`), the one other way a sensor's pixels are read, and so taken the same way.
 struct Crosstalk: Codable, Equatable {
   var m: [Double]
+  /// A slide under a white light (from 0.26.2): not a mix of lights but the camera's colour, the
+  /// sensor read into linear sRGB with the copy light as white (`CameraColour.reading`); the camera
+  /// and where its white came from, in words. Nil for an RGB light's crosstalk.
+  var camera: String? = nil
+  /// With `camera`: each channel of the sensor held, before the matrix, where the first of them
+  /// clips at the light's balance, so a part past the sensor's white comes out white.
+  var ceiling: [Double]? = nil
   /// The A7R IV under the author's copy light, from an IT8.7/1 target lit by each light alone
   /// (2026-10-29): the blue light reads 34% in green, the green 12% and 11% in red and blue.
   static let measured = Crosstalk(m: [
@@ -209,7 +217,10 @@ struct Crosstalk: Codable, Equatable {
   }
   /// A reading with the mix taken out: what each light alone gave. Never quite nothing, so that a
   /// density can still be taken of it.
-  func unmixed(_ v: RGB) -> RGB { Self.times(inverse, v) }
+  func unmixed(_ v: RGB) -> RGB {
+    guard let c = ceiling, c.count == 3 else { return Self.times(inverse, v) }
+    return Self.times(inverse, RGB(r: min(v.r, c[0]), g: min(v.g, c[1]), b: min(v.b, c[2])))
+  }
   /// A reading with the mix put back, as the camera read it.
   func mixed(_ v: RGB) -> RGB { Self.times(m, v) }
   private static func times(_ a: [Double], _ v: RGB) -> RGB {
@@ -932,8 +943,12 @@ struct FilmFrame: Identifiable, Codable {
   /// load its own: nil or 0 the first, the project's own overview; 1 the next, and so on.
   var preview: Int? = nil
   /// The copy light's crosstalk taken out of the picture as read, before anything is measured on
-  /// it; nil keeps it as the sensor read it.
+  /// it, or for a slide under a white light its camera's colour (`Crosstalk.camera`); nil keeps it
+  /// as the sensor read it.
   var crosstalk: Crosstalk? = nil
+  /// The camera the picture was taken with, as its file says (e.g. ILCE-7RM4), for its colour
+  /// matrix; nil where the file says none, or from before 0.26.2 (looked up in the file then).
+  var camera: String? = nil
   /// The unexposed film at the picture's edges, for a picture a file each; nil until looked for.
   var edgeBase: EdgeBase? = nil
   /// The copy light's flat field divided out of the picture after its crosstalk, so every part of

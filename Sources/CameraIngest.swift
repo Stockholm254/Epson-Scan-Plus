@@ -223,20 +223,19 @@ extension AppModel {
     if frames.contains(where: { $0.adjustments.isSlide }) || (frames.isEmpty && startsAsSlides == true) { f.adjustments.setReversal(true) }
     else if monochromeRoll { f.adjustments.setMonochrome(true) }
     f.sensorRead = sensor
-    if sensor {
-      f.adjustments.colourNoise = 1
-      // As the roll's other pictures from the sensor are read, or, the roll's first, as the light
-      // was last calibrated.
-      let light = preferences.lightCalibration
-      if let other = frames.first(where: { $0.sensorRead == true }) {
-        f.crosstalk = other.crosstalk
-      } else if preferences.removeCrosstalk {
-        f.crosstalk = light?.crosstalk ?? .measured
-      }
-    }
+    f.camera = CameraColour.model(of: original)
     // The flat field of the roll's last picture of this size (after a new blank frame, that
     // blank's); else the copy light's with the crosstalk out, or none.
     if linear, let flat = flatForNext(width: info.width, height: info.height) { f.flatID = flat.id }
+    if sensor {
+      f.adjustments.colourNoise = 1
+      // Under the roll's copy light as its other pictures from the sensor are read, or, the roll's
+      // first, as the light was last chosen and calibrated: an RGB light's crosstalk taken out; a
+      // white light's slide in its camera's colour, white at its flat's blank.
+      let light = preferences.lightCalibration
+      let mix = frames.contains(where: { $0.sensorRead == true }) ? rollMix : preferences.removeCrosstalk ? light?.crosstalk ?? .measured : nil
+      f.crosstalk = reading(for: f, mix: mix, flatID: f.flatID)
+    }
     f.flatField = resolvedFlat(f.flatID, crosstalk: f.crosstalk)
     if overview == nil || overviewURL == nil {
       overviewURL = picture

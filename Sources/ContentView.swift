@@ -1068,9 +1068,23 @@ struct ContentView: View {
           Divider().padding(.vertical, 2)
         }
         if m.hasSensorPictures {
-          filmSwitch("去串色 · RGB 光源",
-            isOn: Binding(get: { m.crosstalkRemoved }, set: { m.removeCrosstalk($0) }), info: Self.crosstalkInfo)
-            .disabled(m.isWorking)
+          // Which light the copies were lit by: RGB lines have their crosstalk taken out; under a
+          // white light a slide is read in its camera's colour (until 0.26.2 a switch, 去串色).
+          HStack(spacing: 6) {
+            Text("翻拍灯").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Spacer(minLength: 4)
+            Picker("翻拍灯", selection: Binding(get: { m.crosstalkRemoved }, set: { m.removeCrosstalk($0) })) {
+              Text("RGB 三色").tag(true)
+              Text("白光").tag(false)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            InfoButton(text: Self.crosstalkInfo, about: "翻拍灯")
+          }
+          .disabled(m.isWorking)
+          if let line = whiteLightLine {
+            Text(line).font(.system(size: 10.5)).foregroundStyle(line.hasPrefix("⚠︎") ? Hardware.amberText : .secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
           if let mismatch = m.calibrationReadingMismatch {
             Text(mismatch).font(.system(size: 11)).foregroundStyle(Hardware.amberText).fixedSize(horizontal: false, vertical: true)
           }
@@ -1180,7 +1194,16 @@ struct ContentView: View {
     } ?? ""
     return "打开：按「\(p.name)」的标定转换：三个通道的斜率；标定时那种光下的中性，白平衡按它配平，开着自动也一样；取到很暗的点时还有暗部趾部。\n\n关掉：这一卷按标定之前的胶片 \(film) 转换：斜率在「全卷斜率估计」开着时先用它，没有时用数据表；白平衡回到自动（对齐各通道的黑）或你取的中性灰；不用趾部。预设本身不变，别的卷照旧用它；可以 ⌘Z 撤销，在胶片菜单里重新选这个预设也会打开。\n\n\(points)\(roll)点少、明暗没拉开，或标定和全卷斜率估计差很多时，关掉比较一下。"
   }
-  static let crosstalkInfo = "翻拍时相机的红、绿、蓝滤色片和光源的三种灯光谱有重叠：蓝灯有 34% 读进绿通道，绿灯约 12% 和 11% 读进红、蓝。每个通道掺了别的灯的光，转出来颜色发灰，要把饱和度拉到 1.8 左右才像 Capture One。\n\n打开后，从传感器读出的 RAW（无压缩 ARW）在算片基和密度之前，先在线性读数上把串色去掉。矩阵用翻拍页「去串色校准」最近测的，没有标定时用 2026-10-29 用 IT8 色卡测的；它属于这台 A7R IV 和这组 RGB 灯，换了相机或灯就要重新标定。白光翻拍时关掉。\n\n整卷一起开关，可以 ⌘Z 撤销；取过的片基和中性灰跟着换算。下一卷沿用这里的选择。\n\n暗角和灯的不匀用「平场」一行里的空白帧补：用了它的照片，开关去串色时按同一张空白帧换算。"
+  static let crosstalkInfo = "这一卷翻拍时用的灯。它决定从传感器读出的 RAW（无压缩 ARW）怎么读成颜色，在算片基、密度和其他一切之前。\n\nRGB 三色：红、绿、蓝三种窄带灯。相机的滤色片和三种灯的光谱有重叠：蓝灯有 34% 读进绿通道，绿灯约 12% 和 11% 读进红、蓝，转出来颜色发灰。这里在线性读数上把串色去掉（去串色）。矩阵用翻拍页「去串色校准」最近测的，没有标定时用 2026-10-29 用 IT8 色卡测的；它属于这台 A7R IV 和这组 RGB 灯，换了相机或灯就要重新标定。\n\n白光：高显色的白灯，光谱连续，没有串色可去。负片按传感器读数转换，片基把灯和传感器的颜色一起除掉。反转片的读数就是画面，要像 RAW 软件那样读：先按灯光配白，再用这台相机的色彩矩阵（Adobe DNG 的矩阵）把传感器的三个通道换成屏幕的红绿蓝；不这样读，白光下传感器里的红只有绿的三分之一左右，整张发绿、发灰，过曝的片孔发粉。白点：照片用了「平场」时按那张空白帧（拿走片子，只拍这盏灯）的颜色，灯就是白的；没有平场时按日光 D65。所以白光翻拍反转片时，拍一张空白帧设成平场。\n\n整卷一起切换，可以 ⌘Z 撤销；取过的片基和中性灰跟着换算。下一卷沿用这里的选择。\n\n暗角和灯的不匀用「平场」一行里的空白帧补：用了它的照片，切换时按同一张空白帧换算。"
+  /// Under a white light, how the selected slide is read: in which camera's colour, white at what;
+  /// or why not. Nil for an RGB light, a negative, or a picture not from the sensor.
+  var whiteLightLine: String? {
+    guard !m.crosstalkRemoved, let f = m.selected, f.sensorRead == true, f.adjustments.isSlide else { return nil }
+    guard let read = f.crosstalk, let camera = read.camera else {
+      return "⚠︎ 这张反转片的相机不在色彩矩阵表里，按传感器读数显示（会偏绿）"
+    }
+    return "反转片按相机的色彩读：\(camera)" + (camera.contains("D65") ? "。把灯的空白帧设成平场，白点就是这盏灯" : "")
+  }
   /// The film base: where it was read in a line, picking it or going back to the automatic one,
   /// and the fine adjustment folded under it.
   var baseSection: some View {

@@ -400,11 +400,16 @@ enum MCPTools {
         framePart["analysis_region"] = ["x": round(r.x), "y": round(r.y), "width": round(r.width), "height": round(r.height),
           "note": "follows the crop, which takes in the film's edge (rebate, sprocket holes, edge print): read only inside it, here; in the crop, 0-1 from its top left, unturned"]
       }
-      if frame.sensorRead == true { framePart["read_from_sensor"] = true; framePart["crosstalk_removed"] = frame.crosstalk != nil }
+      if frame.sensorRead == true {
+        framePart["read_from_sensor"] = true
+        framePart["crosstalk_removed"] = frame.crosstalk != nil && frame.crosstalk?.camera == nil
+        // A slide under a white light: read in its camera's colour, white at the light.
+        if let camera = frame.crosstalk?.camera { framePart["camera_colour"] = camera }
+      }
       // How the light falling off across the picture (the lens's vignetting, the light's unevenness) is taken out.
       let flatPart: [String: Any]? = onMain {
         guard let flat = frame.flatField else { return nil }
-        var part: [String: Any] = ["darkest_share": rgb(flat.falloff), "variant": frame.crosstalk != nil ? "crosstalk removed" : "as the sensor read it"]
+        var part: [String: Any] = ["darkest_share": rgb(flat.falloff), "variant": frame.crosstalk?.camera != nil ? "camera colour" : frame.crosstalk != nil ? "crosstalk removed" : "as the sensor read it"]
         if let p = model.flatProfile(of: frame) {
           part["from"] = "blank frame flat"
           part["id"] = p.id
@@ -454,7 +459,10 @@ enum MCPTools {
         var roll: [String: Any] = ["shared_balance": s.sharedBalance == true, "shared_levels": s.sharedLevels == true,
           "calibration_points": model.calibrationPoints.count]
         if let source = model.rollSource { roll["source"] = source.rawValue }
-        if model.hasSensorPictures { roll["crosstalk_removed"] = model.crosstalkRemoved }
+        if model.hasSensorPictures {
+          roll["crosstalk_removed"] = model.crosstalkRemoved
+          roll["copy_light"] = model.crosstalkRemoved ? "RGB lines (crosstalk removed)" : "white (slides in the camera's colour, white at the flat's blank frame)"
+        }
         roll["slope_estimate"] = model.estimatesSlopes
         return roll
       }
