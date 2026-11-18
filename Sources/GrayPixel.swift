@@ -16,6 +16,9 @@ import Foundation
 /// frames with a grey picked by hand (2026-11-13): within the calibrated neutral, the median miss
 /// was 3.3° against 4.2° for the calibrated neutral alone; unbounded gray pixels were as often far
 /// off (up to 21°) as close; the black of each channel aligned, 13°.
+///
+/// A slide (from 0.26.3) is looked at the same way, in its own log light: the grays near the copy
+/// light's white, the slide's own colour as it lies on a light box (`findOnSlide`).
 enum GrayPixelNeutral {
   struct Found {
     /// A negative's linear reading whose balance is the grays': what a 中性灰 pick would read.
@@ -49,6 +52,7 @@ enum GrayPixelNeutral {
   /// nil for a positive, a slide or black and white, or where too few grays lie near the prior.
   /// `prior`, where given, in place of the calibrated neutral or the picture's average.
   static func find(in image: CGImage, settings: Adjustments, profile: FilmProfile, prior given: (r: Double, b: Double)? = nil) -> Found? {
+    if settings.isSlide { return findOnSlide(in: image, settings: settings, prior: given) }
     guard settings.inputIsNegative, !settings.isSlide, !settings.isMonochrome else { return nil }
     let pipe = ImagePipeline.shared
     // The base the analysis takes (a picked or the roll's, else the part's own thinnest film), not
@@ -93,7 +97,65 @@ enum GrayPixelNeutral {
         }
       }
     }
-    let e = [e0, e1, e2]
+    // The prior: the calibrated neutral, else (nil) the average colour.
+    let calibrated = given == nil && profile.offsets != nil
+    let wanted = given ?? profile.offsets.map { o in (r: o.r - o.g, b: o.b - o.g) }
+    guard let g = grays([e0, e1, e2], valid: valid, w: w, h: h, prior: wanted) else { return nil }
+    let neutral = g.neutral
+    // A reading of a grey at the grays' middle lightness with that balance.
+    let exposure = [g.green + neutral.r, g.green, g.green + neutral.b]
+    let reading = RGB((0..<3).map { c in
+      let d = slopes.values[c] * FilmToe.density(exposure[c], width: toe.values[c]) / max(0.1, gamma)
+      return max(1e-6, base.values[c]) / pow(10, d)
+    })
+    return Found(reading: reading, neutral: neutral, prior: g.prior, calibrated: calibrated, grays: g.grays, candidates: g.candidates)
+  }
+
+  /// A slide's grays: its light read as it is (linear through the slide's channel contrast, where it
+  /// has one), clear of clipping and of the darkest shadows (copy flare, noise), looked for within
+  /// `reach` of where a neutral lies on a light box, the copy light's white (`prior` in its place,
+  /// where given): a slide's colour is its picture, so only a cast that leaves the greys near it
+  /// is taken out, a sunset or a shade's blue left as the film made them. Nil where too few lie there.
+  static func findOnSlide(in image: CGImage, settings: Adjustments, prior given: (r: Double, b: Double)?) -> Found? {
+    let pipe = ImagePipeline.shared
+    let part = pipe.analysisPart(image, settings)
+    let read = pipe.samples(part.image, maxDimension: dimension)
+    let mx = Int(Double(read.width) * part.margin), my = Int(Double(read.height) * part.margin)
+    let w = read.width - 2 * mx, h = read.height - 2 * my
+    guard w > 20, h > 20 else { return nil }
+    let gamma = max(0.1, settings.inputGamma), k = (settings.slideContrast ?? RGB(r: 1, g: 1, b: 1)).values
+    let n = w * h, rw = read.width
+    var e = [[Float]](repeating: [Float](repeating: 0, count: n), count: 3)
+    var valid = [Bool](repeating: false, count: n)
+    read.values.withUnsafeBufferPointer { v in
+      for y in 0..<h {
+        for x in 0..<w {
+          let p = ((y + my) * rw + x + mx) * 4, i = y * w + x
+          var low = Double.infinity, high = 0.0
+          for c in 0..<3 {
+            let value = Double(v[p + c])
+            high = max(high, value)
+            let lit = pow(max(1e-6, value), gamma * k[c])
+            low = min(low, lit)
+            e[c][i] = Float(log10(lit))
+          }
+          // Clear of clipped light (and the bare light) and of the floor the copy's flare sets.
+          valid[i] = low > 0.005 && high < 0.98
+        }
+      }
+    }
+    guard let g = grays(e, valid: valid, w: w, h: h, prior: given ?? (0, 0)) else { return nil }
+    let exposure = [g.green + g.neutral.r, g.green, g.green + g.neutral.b]
+    let reading = RGB((0..<3).map { c in pow(pow(10, exposure[c]), 1 / (gamma * k[c])) })
+    return Found(reading: reading, neutral: g.neutral, prior: g.prior, calibrated: false, grays: g.grays, candidates: g.candidates)
+  }
+
+  /// The gray pixels among log exposures `e` (red, green and blue, `w` × `h`; `valid` where read
+  /// clear): their neutral, red and blue against green; their middle green; the prior they were
+  /// looked for near (nil: the average colour of the valid pixels); how many, and how many lay near.
+  private static func grays(_ e: [[Float]], valid: [Bool], w: Int, h: Int, prior given: (r: Double, b: Double)?)
+    -> (neutral: (r: Double, b: Double), green: Double, prior: (r: Double, b: Double), grays: Int, candidates: Int)? {
+    let n = w * h
     let smooth = e.map { blur($0, w, h) }
     var u = [Float](repeating: 0, count: n), b = u, l = u
     for i in 0..<n {
@@ -111,13 +173,10 @@ enum GrayPixelNeutral {
     let lit = median(contrasts)
     for i in 0..<n where ok[i] && ll[i] <= lit { ok[i] = false }
     let grayness = box((0..<n).map { (lu[$0] * lu[$0] + lb[$0] * lb[$0]).squareRoot() / (ll[$0] + 1e-6) }, w, h, radius: 3)
-    // The prior: the calibrated neutral, else the average colour, from the unsmoothed exposures.
-    let calibrated = given == nil && profile.offsets != nil
+    // The prior given, else the average colour, from the unsmoothed exposures.
     let prior: (r: Double, b: Double)
     if let given {
       prior = given
-    } else if let o = profile.offsets {
-      prior = (o.r - o.g, o.b - o.g)
     } else {
       var sr = 0.0, sb = 0.0, k = 0.0
       for i in 0..<n where valid[i] { sr += Double(e[0][i] - e[1][i]); sb += Double(e[2][i] - e[1][i]); k += 1 }
@@ -132,14 +191,8 @@ enum GrayPixelNeutral {
     let grays = near.filter { grayness[$0] <= cut }
     guard grays.count >= 20 else { return nil }
     let neutral = (r: Double(median(grays.map { u[$0] })), b: Double(median(grays.map { b[$0] })))
-    // A reading of a grey at the grays' middle lightness with that balance.
     let green = Double(median(grays.map { smooth[1][$0] }))
-    let exposure = [green + neutral.r, green, green + neutral.b]
-    let reading = RGB((0..<3).map { c in
-      let d = slopes.values[c] * FilmToe.density(exposure[c], width: toe.values[c]) / max(0.1, gamma)
-      return max(1e-6, base.values[c]) / pow(10, d)
-    })
-    return Found(reading: reading, neutral: neutral, prior: prior, calibrated: calibrated, grays: grays.count, candidates: near.count)
+    return (neutral, green, prior, grays.count, near.count)
   }
 
   /// Each row of `out` from `a`, on every core: `row(y, a, out)` writes row y.
@@ -356,12 +409,20 @@ extension AppModel {
   func findNeutral(done: @escaping (String) -> Void) {
     guard let shown = selected else { return done("没有选中的画面。") }
     let a = shown.adjustments
-    guard a.inputIsNegative, !a.isSlide, !a.isMonochrome else {
-      return done("自动的灰像素只用于彩色负片；反转片和黑白负片用 pick_neutral 点一处应为灰的地方。")
+    guard !a.isMonochrome, a.inputIsNegative || a.isSlide else {
+      return done("自动的灰像素只用于彩色负片和反转片；黑白负片没有颜色要配平。")
     }
     if a.sharedBalance == true { return done("这一卷开着「整卷同一白平衡」，每张按整卷统计的白平衡，不按自己的灰像素；要用灰像素先关掉它（adjust shared_balance false）。") }
     let name = shown.name, calibrated = conversionProfile.offsets != nil
+    let slide = a.isSlide
     func report(_ found: GrayPixelNeutral.Found?) {
+      if slide {
+        guard let r = found else {
+          return done("第 \(name) 张（反转片）：白平衡已是自动，但灯光的白附近找不到足够的灰像素（画面多半是有颜色的东西，或整张偏色较多，比如日落），按片子本来的颜色显示；可以用 pick_neutral 点一处应为灰的地方。")
+        }
+        return done(String(format: "第 %@ 张（反转片）：白平衡为自动，按 %d 处灰像素配平（灯光的白附近 %d 处），找到 R−G %+.3f B−G %+.3f（对数），比片子本来的颜色偏暖 %+.3f、偏洋红 %+.3f，配平时去掉。可用 undo 撤销。",
+          name, r.grays, r.candidates, r.neutral.r, r.neutral.b, r.warmer, r.magenta))
+      }
       guard let r = found else {
         return done("第 \(name) 张：白平衡已是自动，但找不到足够的灰像素（画面多半是有颜色的东西，或没有\(calibrated ? "接近标定中性" : "接近整张平均")的灰），自动按\(calibrated ? "标定的中性" : "各通道的黑")配平；可以用 pick_neutral 点一处应为灰的地方。")
       }

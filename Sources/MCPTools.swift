@@ -83,9 +83,15 @@ enum MCPTools {
     Tool(name: "auto_crop", description: "翻拍的照片自动裁切：按片框的四条边裁到画面以内，并按边拉直。默认只裁选中的这张；whole_roll 为 true 时整卷一起裁。和本卷其他张的画面大小对照，改正找错的边。可用 undo 撤销，原文件不改。", properties: [
       "whole_roll": ["type": "boolean", "description": "整卷一起裁，默认 false"],
     ]),
+    Tool(name: "set_copy_light", description: "设定这一卷翻拍时用的灯，和 App 里 ② 胶片一节的「翻拍灯」一样：rgb 是红、绿、蓝三色窄带灯，读数先去串色；white 是高显色白灯，反转片按相机的色彩矩阵读，白点按平场的空白帧（没有平场时按日光 D65），负片按传感器读数。只对从传感器读出的翻拍照片（无压缩 ARW）起作用，整卷一起切换，下一卷沿用。可用 undo 撤销。get_state 的 roll.copy_light 和 frame.camera_colour 说明现在怎么读。", properties: [
+      "light": ["type": "string", "enum": ["rgb", "white"], "description": "rgb（三色灯）或 white（白灯）"],
+    ], required: ["light"]),
+    Tool(name: "make_flat", description: "把一张空白帧设成平场，和 App 里的「设成平场」一样。空白帧是拿走片子、只拍这盏灯的一张，镜头、光圈、放大倍率和灯都和翻拍时一样，不过曝。App 量出它的明暗不匀，除到它管的照片上：这一卷没有别的空白帧时是整卷；有的话从它到下一张空白帧之前。白光翻拍的反转片同时按它的颜色配白。空白帧自己取消勾选。等它量完再返回。可用 undo 撤销。", properties: [
+      "frame": ["type": "string", "description": "空白帧的画面编号，如 \"05\""],
+    ], required: ["frame"]),
     Tool(name: "auto_film_base", description: "放弃手动片基，改用自动片基：扫描的卷用整卷片间测得的，翻拍和单张照片用片边的未曝光片基，都没有时按本张最薄处估计。", properties: [:]),
     Tool(name: "pick_neutral", description: "把指定位置作为中性灰，按它自动白平衡（灰卡、白墙、水泥等）。", properties: point, required: ["x", "y"]),
-    Tool(name: "find_neutral", description: "把选中的这张的白平衡设为「自动」（和 App 白平衡选单里选「自动」一样）并等它找完：彩色负片的自动按画面里的灰像素配平（白墙、水泥、路面、石头的明暗和纹理：三个通道一起变、颜色不变的地方），只在标定的中性附近找（没有标定时在整张的平均附近），草地、橙色的桥这类有颜色的东西不当成灰；放弃取的中性灰，冷暖、绿 / 洋红归零。回报找到多少处灰像素、先验和找到的中性（红、蓝对绿的对数曝光）、光比先验偏暖多少、偏洋红多少；画面几乎没有灰的东西时说明，自动按原来的办法（标定的中性，或对齐各通道的黑）。0.23.3 以前的画面（get_state 的 white_balance.auto_gray_pixels 为 older_frame）保持原来的自动，用它才改成灰像素。只用于彩色负片。可用 undo 撤销。", properties: [:]),
+    Tool(name: "find_neutral", description: "把选中的这张的白平衡设为「自动」（和 App 白平衡选单里选「自动」一样）并等它找完：彩色负片的自动按画面里的灰像素配平（白墙、水泥、路面、石头的明暗和纹理：三个通道一起变、颜色不变的地方），只在标定的中性附近找（没有标定时在整张的平均附近），草地、橙色的桥这类有颜色的东西不当成灰；放弃取的中性灰，冷暖、绿 / 洋红归零。回报找到多少处灰像素、先验和找到的中性（红、蓝对绿的对数曝光）、光比先验偏暖多少、偏洋红多少；画面几乎没有灰的东西时说明，自动按原来的办法（标定的中性，或对齐各通道的黑）。0.23.3 以前的画面（get_state 的 white_balance.auto_gray_pixels 为 older_frame）保持原来的自动，用它才改成灰像素。反转片（0.26.3 起）同样按灰像素，只在灯光的白附近找（翻拍灯为白光、用了平场时就是这盏灯的白），找不到时按片子本来的颜色，日落、阴影的蓝这类片子本来的颜色不当成偏色。黑白负片不用。可用 undo 撤销。", properties: [:]),
     Tool(name: "pick_shadow_neutral", description: "把阴影里的指定位置作为中性灰，设定阴影冷暖和阴影色调让它变灰（背光的水泥、路面、石头）；亮处和整体白平衡不变。这一点太暗或太亮时不改，并说明。", properties: point, required: ["x", "y"]),
     Tool(name: "set_curve", description: "设定一张画面（frame，省略时为选中的那张）的一条色调曲线，和 App 里「曲线」一节的一样：channel 是 rgb、red、green 或 blue（各通道曲线在 RGB 曲线之后生效）；points 是 [[x, y], …]，都在 0 到 1 之间，x 是转换后的输出值，y 是曲线给它的新值。两端 x=0 和 x=1 不给时按 (0, 0)、(1, 1) 补上，相邻两点的 x 至少相隔 0.01，最多 16 个点；中间按单调三次样条连起来，不会过冲。points 省略或为空时把这条曲线恢复成直线；channel 为 all 时清掉全部曲线（连同用户在 App 里调的参数曲线）。曲线在转换之后按通道查表，从黑到白所有影调都受影响：偏色先用白平衡、阴影冷暖和阴影色调，曲线用来做它们做不到的。get_state 的 curves 列出现有曲线。可用 undo 撤销。", properties: [
       "frame": ["type": "string", "description": "画面编号，如 \"09\"；省略时为选中的画面"],
@@ -135,6 +141,7 @@ enum MCPTools {
     - 彩色负片的自动白平衡按画面里的灰像素配平（只在标定的中性附近找，所以草地、橙色的桥这类有颜色的东西不会被当成灰）；get_state 的 white_balance.auto_gray_pixels 说明找到没有。旧画面（older_frame）还是原来的自动，用 find_neutral 改成灰像素，再 preview 看。用 pick_neutral 自己挑点时避开云（常透着蓝天或带着雾）。
     - 每次调整都能在 App 里用 ⌘Z 撤销，也可以调用 undo。转换的工具不会扫描、删除或导出文件。
     - 翻拍预设的斜率属于那台相机和那组灯，灯的配比变了也照样成立；它记下的中性却是标定那次的灯光。套用以后整体偏色、而白色或灰色的东西彼此一致时，在它们上面 pick_neutral 重新配平就好，不必重做标定。
+    - 翻拍灯（get_state 的 roll.copy_light）：RGB 三色灯去串色；高显色白灯下反转片按相机的色彩矩阵读（frame.camera_colour），白点按平场的空白帧。白光翻拍的反转片整卷发绿、发灰、片孔发粉时，多半是翻拍灯还是 RGB：用 set_copy_light 设成 white，卷里有空白帧（拿走片子只拍灯）时用 make_flat 把它设成平场，白点就是这盏灯。
     - 画面的方向和镜像这里改不了，要请用户在 App 里转。
     - 要看图库里别的卷，或某个预设有哪些卷在用、适用条件（说明里写着去串色要开还是关），用 list_rolls 和 list_presets，都只读。
     - 星级、旗标和颜色标签：list_frames 读，set_marks 设；select_by_marks 按标记一起选中几张，之后 apply_grading_preset、set_marks 作用于所选的每一张。
@@ -476,7 +483,7 @@ enum MCPTools {
       }
       // 自动's gray pixels: found (the neutral they set), still looked for, none found (自动 as before),
       // or a frame from before them (its old 自动).
-      if s.inputIsNegative && !s.isSlide && !s.isMonochrome {
+      if !s.isMonochrome && (s.inputIsNegative || s.isSlide) {
         switch s.autoNeutral {
         case .some(.found(let r)): balance["auto_gray_pixels"] = ["state": "found", "neutral_reading": rgb(r)]
         case .some(.pending): balance["auto_gray_pixels"] = ["state": "looking"]
@@ -488,7 +495,7 @@ enum MCPTools {
       // What the roll's check finds suspect (its base, its slope estimate, 去串色 against the calibration).
       let check = onMain { model.rollCheck.map { ["title": $0.title, "detail": $0.detail] } }
       if !check.isEmpty { state["roll_check"] = check }
-      var levels: [String: Any] = ["auto": s.autoLevels, "auto_ends": s.endsByLight ? "white by the lightest luminance, black at the film base"
+      var levels: [String: Any] = ["auto": s.autoLevels, "auto_ends": s.isSlide ? "a slide's: the darkest and lightest half percent, one pair for the three channels" : s.endsByLight ? "white by the lightest luminance, black at the film base"
         : "white by each pixel's brightest channel, black by each channel's darkest (a frame set by hand before 0.23.15)"]
       // 色阶 (Photoshop's Levels) in the conversion from 0.24, 0–255 the automatic ends' black to
       // white and past them (midtone as its gamma); the levels set on the picture as shown before
@@ -744,7 +751,7 @@ enum MCPTools {
             // looked for anew; already on, a neutral pick stays.
             if b && !a.autoWhiteBalance {
               a.neutralSample = nil
-              if a.inputIsNegative && !a.isSlide && !a.isMonochrome { a.autoNeutral = .pending }
+              if !a.isMonochrome && (a.inputIsNegative || a.isSlide) { a.autoNeutral = .pending }
             }
             // Set again on an older frame: as light as 自动 from then on.
             if b != a.autoWhiteBalance, a.autoNeutral == nil { a.autoNeutral = .pending }
@@ -960,6 +967,34 @@ enum MCPTools {
       }
       guard let said else { throw DeskError.message("自动裁切超时。") }
       return [["type": "text", "text": said]]
+    case "set_copy_light":
+      guard let light = arguments["light"] as? String, light == "rgb" || light == "white" else { throw DeskError.message("light 是 rgb 或 white。") }
+      let said: String = try onMain {
+        guard model.hasSensorPictures else { throw DeskError.message("这一卷没有从传感器读出的翻拍照片（无压缩 ARW），翻拍灯不起作用。") }
+        guard !model.isWorking else { throw DeskError.message("App 正在忙，做完以后再换。") }
+        if model.crosstalkRemoved == (light == "rgb") { return light == "rgb" ? "这一卷已经是 RGB 三色灯。" : "这一卷已经是白光。" }
+        model.removeCrosstalk(light == "rgb")
+        return model.status
+      }
+      return [["type": "text", "text": said]]
+    case "make_flat":
+      guard let name = arguments["frame"] as? String, !name.isEmpty else { throw DeskError.message("需要空白帧的画面编号 frame。") }
+      let before: String? = try onMain {
+        guard let f = model.frames.first(where: { $0.name == name }) else { throw DeskError.message("没有第 \(name) 张。可用 list_frames 查看。") }
+        guard !model.measuringFlat else { throw DeskError.message("正在量另一个平场，等它量完。") }
+        let shown = model.errorText
+        model.makeFlat(from: f)
+        return shown
+      }
+      // Measured apart from the main thread and given to the frames on it: waited for here, or,
+      // called on the main thread, by letting it run.
+      let end = Date().addingTimeInterval(120)
+      while onMain({ model.measuringFlat }) && Date() < end {
+        if Thread.isMainThread { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) } else { Thread.sleep(forTimeInterval: 0.05) }
+      }
+      let (status, error) = onMain { (model.status, model.errorText) }
+      if let error, error != before { throw DeskError.message(error) }
+      return [["type": "text", "text": status]]
     case "auto_film_base":
       _ = try selected(model)
       onMain { model.useAutoBase(announce: false) }

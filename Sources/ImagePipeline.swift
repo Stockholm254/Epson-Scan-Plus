@@ -1322,9 +1322,11 @@ final class ImagePipeline {
         for c in 0..<3 { light[c].append(linear(p[c], c)) }
       }
     }
-    let grey = s.neutralSample.map { g in (0..<3).map { max(1e-6, linear(g.values[$0], $0)) } }
-    // Each channel's gain and black: by the grey picked, else, on 自动, each stretched to its own
-    // ends; with the ends, the darkest and lightest of the three.
+    // The grey picked, else on 自动 the gray pixels' (`GrayPixelNeutral.findOnSlide`): none found,
+    // or not yet looked for, the slide as it is.
+    let grey = s.balancingNeutral.map { g in (0..<3).map { max(1e-6, linear(g.values[$0], $0)) } }
+    // Each channel's gain and black: by the grey, else, on a frame's old 自动, each stretched to
+    // its own ends; with the ends, the darkest and lightest of the three.
     func balanced(grey: [Double]?, auto: Bool) -> (gain: [Double], balance: [Double], low: Double, high: Double) {
       var gain = [1.0, 1.0, 1.0], balance = [0.0, 0.0, 0.0]
       if let grey {
@@ -1344,11 +1346,11 @@ final class ImagePipeline {
       }
       return (gain, balance, low, high)
     }
-    var (gain, balance, low, high) = balanced(grey: grey, auto: s.autoWhiteBalance)
+    var (gain, balance, low, high) = balanced(grey: grey, auto: s.slideStretches)
     // A grey picked or 原片 prints as light as 自动 (`analyze`): the ends that put how light each
     // sample is where 自动 puts it. Not with the ends left alone, where a slide shows as on a light
     // box, the bare lamp white.
-    if s.autoLevels, s.balanceKeepsLightness, grey != nil || !s.autoWhiteBalance, !light[0].isEmpty {
+    if s.autoLevels, s.balanceKeepsLightness, grey != nil || !s.slideStretches, !light[0].isEmpty {
       let auto = balanced(grey: nil, auto: true)
       let k = Self.lightWeights
       func lightness(_ gain: [Double], _ balance: [Double]) -> [Double] {

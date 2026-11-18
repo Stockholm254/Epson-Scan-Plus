@@ -631,6 +631,8 @@ struct Adjustments: Codable, Equatable {
   /// with auto white balance off; a negative with it on, as it always does.
   mutating func setReversal(_ on: Bool) {
     (inputIsNegative, reversal, autoWhiteBalance) = on ? (false, true, false) : (true, nil, true)
+    // Gray pixels found on the negative are no slide's grey, nor the other way round.
+    if autoNeutral?.reading != nil { autoNeutral = .pending }
     if on { monochrome = nil }
   }
   var base: RGB? = nil
@@ -678,8 +680,13 @@ struct Adjustments: Codable, Equatable {
     case pending, found(RGB), none
     var reading: RGB? { if case .found(let r) = self { return r } else { return nil } }
   }
-  /// Whether 自动 is the gray pixels' here: a colour negative of 0.23.3 on.
-  var balancesByGrays: Bool { autoNeutral != nil && inputIsNegative && !isSlide && !isMonochrome }
+  /// Whether 自动 is the gray pixels' here: a colour negative of 0.23.3 on, or a slide (from 0.26.3,
+  /// near the copy light's white; until then each channel stretched to its own ends, which took
+  /// a sunset's warmth and a red cloth's red out with any cast).
+  var balancesByGrays: Bool { autoNeutral != nil && !isMonochrome && (inputIsNegative || isSlide) }
+  /// A slide's 自动 as it was before 0.26.3: each channel stretched to its own darkest and lightest
+  /// half percent, for a frame from before 0.23.3 (its 自动 kept as it was graded).
+  var slideStretches: Bool { isSlide && autoWhiteBalance && !balancesByGrays }
   /// The neutral the balance is set by: the grey picked, else, on 自动, the gray pixels' found.
   var balancingNeutral: RGB? {
     neutralSample ?? (autoWhiteBalance && balancesByGrays ? autoNeutral?.reading : nil)

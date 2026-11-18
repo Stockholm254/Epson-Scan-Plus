@@ -79,14 +79,11 @@ enum GrayPixelTests {
     // All orange wall, calibrated: no grays near the neutral, so nothing is set.
     try check(GrayPixelNeutral.find(in: negative(orangeShare: 1.1), settings: settings, profile: calibrated) == nil,
       "a frame with nothing grey in it finds no neutral")
-    // Not for a slide or black and white.
-    var slide = settings
-    slide.inputIsNegative = false
-    slide.reversal = true
+    // Not for black and white. A slide's are looked for near the light's white from 0.26.3
+    // (`findOnSlide`, checked in CameraColourTests).
     var mono = settings
     mono.monochrome = true
-    try check(GrayPixelNeutral.find(in: mixed, settings: slide, profile: calibrated) == nil
-      && GrayPixelNeutral.find(in: mixed, settings: mono, profile: calibrated) == nil, "slides and black and white negatives are left to the grey picked by hand")
+    try check(GrayPixelNeutral.find(in: mixed, settings: mono, profile: calibrated) == nil, "black and white negatives are left to the grey picked by hand")
 
     // 自动 by the gray pixels: the neutral found is the balance, as a grey picked would be.
     var auto = settings
@@ -116,12 +113,15 @@ enum GrayPixelTests {
       && ImagePipeline.shared.analyze(mixed, settings: off, profile: calibrated).balance
       == ImagePipeline.shared.analyze(mixed, settings: offOld, profile: calibrated).balance,
       "a grey picked wins over the gray pixels, and 原片 leaves them out")
+    // A negative's gray pixels are no slide's: read as a slide (from 0.26.3 balanced by its own),
+    // they are looked for again; a black and white negative has none.
     var slideFound = auto
-    slideFound.inputIsNegative = false
-    slideFound.reversal = true
+    slideFound.setReversal(true)
+    slideFound.autoWhiteBalance = true
     var monoFound = auto
     monoFound.monochrome = true
-    try check(slideFound.balancingNeutral == nil && monoFound.balancingNeutral == nil, "a slide and a black and white negative have no gray pixels' neutral")
+    try check(auto.balancingNeutral != nil && slideFound.autoNeutral == .pending && slideFound.balancingNeutral == nil && monoFound.balancingNeutral == nil,
+      "a negative's gray pixels are no slide's: made a slide, its own are looked for; a black and white negative has no gray pixels' neutral")
 
     // Saved and opened: an older project's frames have none, a new frame waits, a found one is kept.
     let oldJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Adjustments())) as! [String: Any]

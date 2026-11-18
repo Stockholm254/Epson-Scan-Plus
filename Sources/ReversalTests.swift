@@ -92,15 +92,17 @@ enum ReversalTests {
       "a slide's colour is kept unless asked (warm light stays warm, \(text(warmGrey))); a grey picked makes every grey grey: \(text(pickedGrey))")
 
     // Faded, as old slides go magenta: the cyan and yellow dyes lost density, red and blue come
-    // through with a black of their own. Auto white balance takes each channel from its own
-    // darkest to its own brightest.
+    // through with a black of their own. A frame's 自动 from before 0.23.3 (no gray pixels kept)
+    // takes each channel from its own darkest to its own brightest, as it did; from 0.26.3 a
+    // slide's 自动 is its gray pixels' (`CameraColourTests`).
     let gains = [0.9, 0.5, 0.75], blacks = [0.08, 0.0, 0.04]
     let faded = slide { (v: RGB) -> RGB in RGB((0..<3).map { (c: Int) -> Double in v.values[c] * gains[c] + blacks[c] }) }
     var auto = s
     auto.autoWhiteBalance = true
+    auto.autoNeutral = nil
     let fadedGrey = try shown(faded, s, patch: 2), restored = try shown(faded, auto, patch: 2), restoredDark = try shown(faded, auto, patch: 3)
     try check(!neutral(fadedGrey, 0.05) && neutral(restored, 0.012) && neutral(restoredDark, 0.012),
-      "auto white balance takes each channel of a faded slide from its own black to its own white: the grey \(text(fadedGrey)) comes back \(text(restored))")
+      "an older frame's auto white balance takes each channel of a faded slide from its own black to its own white: the grey \(text(fadedGrey)) comes back \(text(restored))")
 
     // Bare light past the film's edge or through the sprocket holes, cropped in with the slide, is
     // not the slide's white: a faded slide with a band of lamp beside it balances and ends as it

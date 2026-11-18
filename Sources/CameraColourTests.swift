@@ -55,6 +55,63 @@ enum CameraColourTests {
       String(format: "a copy read so: the grey on the slide grey (%.3f %.3f %.3f), the hole white (%.3f %.3f %.3f)",
         greyShown.r, greyShown.g, greyShown.b, holeShown.r, holeShown.g, holeShown.b))
 
+    // A slide's 自动 (0.26.3): its gray pixels near the light's white. A grey wall under a slight
+    // warm cast, light and shade across it, beside an orange one: the wall's cast is found and taken
+    // out, the orange stays orange. A frame all orange, a sunset's, has no grey near the white and
+    // is left as it is.
+    let sw = 480, sh = 320
+    func slidePicture(_ value: (Int, Int) -> [Double]) -> CGImage {
+      var px = [UInt16](repeating: 0, count: sw * sh * 3)
+      for y in 0..<sh { for x in 0..<sw { for (c, v) in value(x, y).enumerated() { px[(y * sw + x) * 3 + c] = UInt16(min(65535, max(0, v * 65535))) } } }
+      return CGImage(
+        width: sw, height: sh, bitsPerComponent: 16, bitsPerPixel: 48, bytesPerRow: sw * 6,
+        space: CGColorSpace(name: CGColorSpace.linearSRGB)!,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
+        provider: CGDataProvider(data: px.withUnsafeBufferPointer { Data(buffer: $0) } as CFData)!, decode: nil,
+        shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    func shade(_ x: Int, _ y: Int) -> Double { 1 + 0.5 * sin(Double(x) / 7) * sin(Double(y) / 9) }
+    let warmCast = [1.12, 1.0, 0.89], orange = [0.5, 0.25, 0.08]
+    let wall = slidePicture { x, y in x < sw / 2 ? warmCast.map { 0.25 * $0 * shade(x, y) } : orange.map { $0 * shade(x, y) } }
+    let sunset = slidePicture { x, y in orange.map { $0 * shade(x, y) } }
+    var onSlide = Adjustments()
+    onSlide.setReversal(true)
+    onSlide.inputGamma = 1
+    let found = GrayPixelNeutral.find(in: wall, settings: onSlide, profile: FilmProfile.builtins[0])
+    let none = GrayPixelNeutral.find(in: sunset, settings: onSlide, profile: FilmProfile.builtins[0])
+    var auto = onSlide
+    auto.autoWhiteBalance = true
+    auto.autoNeutral = found.map { .found($0.reading) }
+    let balanced = pipe.slideAnalysis(wall, settings: auto, margin: 0)
+    let wallShown = RGB((0..<3).map { warmCast[$0] * balanced.gain.values[$0] }), orangeShown = RGB((0..<3).map { orange[$0] * balanced.gain.values[$0] })
+    auto.autoNeutral = Adjustments.AutoNeutral.none
+    let asItIs = pipe.slideAnalysis(sunset, settings: auto, margin: 0)
+    let wantR = log10(1.12), wantB = log10(0.89)
+    try check(found.map { near($0.neutral.r, wantR, 0.01) && near($0.neutral.b, wantB, 0.01) } == true && none == nil
+      && max(wallShown.r, wallShown.g, wallShown.b) / min(wallShown.r, wallShown.g, wallShown.b) < 1.01 && orangeShown.r > 1.5 * orangeShown.g && orangeShown.g > 2 * orangeShown.b
+      && asItIs.gain.values.allSatisfy { $0 == 1 } && asItIs.balance.values.allSatisfy { $0 == 0 },
+      String(format: "a slide's 自动 finds the grey wall's slight cast near the light's white (R−G %+.3f B−G %+.3f, cast %+.3f %+.3f) and takes it out, the orange beside it orange; a frame all orange, a sunset's, finds none and shows as it is",
+        found?.neutral.r ?? .nan, found?.neutral.b ?? .nan, wantR, wantB))
+
+    // The copy page's note for a slide: green and blue clipped in the holes, red not, the light's
+    // colour read off the blank; a picture short of full; one exposed right.
+    func histogram(_ tops: [Double], clipped: [Double]) -> Histogram {
+      let n = 1000
+      return Histogram(fine: (0..<3).map { c in
+        var f = [Int](repeating: 0, count: n)
+        let full = Int(clipped[c] * 10_000), lit = 100
+        f[n - 1] = full
+        f[min(n - 2, Int(tops[c] * Double(n)))] += lit
+        f[100] += 10_000 - full - lit
+        return f
+      }, bins: 64, linear: true)
+    }
+    let overNote = LastHistogram.slideExposure(histogram([0.9, 1, 1], clipped: [0, 0.03, 0.02]), white: light)
+    let darkNote = LastHistogram.slideExposure(histogram([0.2, 0.3, 0.25], clipped: [0, 0, 0]), white: light)
+    let rightNote = LastHistogram.slideExposure(histogram([0.3, 0.88, 0.6], clipped: [0, 0, 0]), white: light)
+    try check(overNote?.contains("绿、蓝过曝") == true && overNote?.contains("降约 1⅔ 档") == true && darkNote?.contains("可以加约") == true && rightNote == nil,
+      "a slide's copy with green and blue clipped in the holes is told to come down by what red and the light's colour say (\(overNote ?? "-")); one short of full, to go up; one exposed right, nothing")
+
     // A roll copied under a white light: a slide, made a slide; a blank frame of the light made
     // its flat; switched to the RGB light and back; turned to negatives and back.
     let root = folder.appendingPathComponent("camera-colour", isDirectory: true)
@@ -91,7 +148,8 @@ enum CameraColourTests {
     let first = model.frames[0].crosstalk
     try capture(blank, 2)
     func settleFlat() { for _ in 0..<200 where model.measuringFlat { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) } }
-    model.makeFlat(from: model.frames[1])
+    // Made by the assistant's make_flat, which waits for it.
+    let flatTool = MCPTools.call("make_flat", ["frame": model.frames[1].name], model: model)
     settleFlat()
     let flatted = model.frames[0].crosstalk
     let seen = pipe.samples(try model.source(for: model.frames[0], maxDimension: w), maxDimension: w)
@@ -103,6 +161,10 @@ enum CameraColourTests {
         greyOnSlide.r, greyOnSlide.g, greyOnSlide.b))
     try capture(slide, 3)
     let next = model.frames[2].crosstalk
+    // The assistant's 翻拍灯 does what the panel's does, and says so.
+    let toolRGB = MCPTools.call("set_copy_light", ["light": "rgb"], model: model)
+    let rgbByTool = model.frames[0].crosstalk == .measured
+    edits.undo()
     model.removeCrosstalk(true)
     let rgb = model.frames[0].crosstalk
     edits.undo()
@@ -110,8 +172,8 @@ enum CameraColourTests {
     model.setRollKind(.colour)
     let negative = model.frames[0].crosstalk
     edits.undo()
-    try check(next == flatted && rgb == .measured && model.crosstalkRemoved == false && back == flatted && negative == nil
+    try check(!flatTool.isError && !toolRGB.isError && rgbByTool && next == flatted && rgb == .measured && model.crosstalkRemoved == false && back == flatted && negative == nil
       && model.frames[0].crosstalk == flatted,
-      "a slide copied next is read as the roll's are; switched to the RGB light, its crosstalk is taken out instead, and undo brings the camera's colour back; turned to a negative it is read as the sensor read it, and back")
+      "a slide copied next is read as the roll's are; switched to the RGB light (by the assistant's set_copy_light too, its flat made by make_flat), its crosstalk is taken out instead, and undo brings the camera's colour back; turned to a negative it is read as the sensor read it, and back")
   }
 }

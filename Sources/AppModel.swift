@@ -5494,8 +5494,9 @@ final class AppModel: ObservableObject {
     case .asShot, .auto:
       let auto = mode == .auto
       let s = settings
-      // 自动 on a colour negative is the gray pixels': chosen on an older frame, it starts using them.
-      let grays = auto && s.inputIsNegative && !s.isSlide && !s.isMonochrome
+      // 自动 on a colour negative or a slide is the gray pixels': chosen on an older frame, it
+      // starts using them.
+      let grays = auto && !s.isMonochrome && (s.inputIsNegative || s.isSlide)
       // Chosen on an older frame, either one also keeps the frame as light as 自动 from then on
       // (`Adjustments.balanceKeepsLightness`).
       guard s.autoWhiteBalance != auto || s.neutralSample != nil || s.warmth != 0 || s.tint != 0 || s.slideContrast != nil
@@ -5506,7 +5507,8 @@ final class AppModel: ObservableObject {
         ($0.warmth, $0.tint, $0.slideContrast) = (0, 0, nil)
         if grays || $0.autoNeutral == nil { $0.autoNeutral = .pending }
       }
-      status = grays ? "白平衡：自动，按画面里的灰像素 · 冷暖、绿 / 洋红回到它定下的位置"
+      status = grays && s.isSlide ? "白平衡：自动，按画面里接近灯光白的灰像素；找不到时是片子本来的颜色"
+        : grays ? "白平衡：自动，按画面里的灰像素 · 冷暖、绿 / 洋红回到它定下的位置"
         : balancesByCalibration ? "白平衡：标定预设记下的中性 · 冷暖、绿 / 洋红回到它定下的位置"
         : auto ? "白平衡：自动 · 冷暖、绿 / 洋红回到它定下的位置"
         : settings.isSlide ? "白平衡：原片，片子本来的颜色" : "白平衡：原片，只除片基，不按画面配平"

@@ -346,6 +346,9 @@ struct FocusCheck: View {
   @ObservedObject var camera: CameraController
   @State private var crop: CGImage?
   @State private var histogram: Histogram?
+  /// The copy light's colour as the sensor reads it (green 1), for a slide's exposure note: the
+  /// roll's last blank frame's, else D65 through the camera's matrix.
+  @State private var lightWhite: RGB?
   @State private var scale = 2
   @State private var loading = false
   /// What is checked: the live view as it comes, or the last picture taken at full resolution.
@@ -408,6 +411,12 @@ struct FocusCheck: View {
           .help("这块原图的清晰度：三个通道差得多时，说明有色差，红和蓝的焦点不在同一处")
       }
       if let histogram { LastHistogram(histogram: histogram) }
+      // A slide's light is its picture: past the sensor's white it is lost, and the sprocket holes
+      // and the clearest film go first.
+      if m.reversalRoll, let histogram, let note = LastHistogram.slideExposure(histogram, white: lightWhite) {
+        Text(note).font(.system(size: 11)).foregroundStyle(Hardware.amberText).fixedSize(horizontal: false, vertical: true)
+          .help("反转片的读数就是画面：过曝的地方读不回来，片孔透过的灯光和片子最透的地方最先溢出。估算按这盏灯的颜色（本卷最近的平场空白帧；没有时按日光）从没溢出的通道推出溢出的通道本来有多亮。")
+      }
       // The base's balance in the last picture, for setting the narrowband light by.
       if let shot = m.lastShotBalance {
         VStack(alignment: .leading, spacing: 4) {
@@ -432,12 +441,15 @@ struct FocusCheck: View {
   func load(_ url: URL) {
     loading = true
     let point = camera.focusPoint
+    let flatWhite = m.rollFlats.last.flatMap { CameraColour.white(cells: $0.cells) }
     AppModel.captureQueue.async {
       let image = AppModel.focusCrop(url, at: point, side: 248)
       let counted = Histogram.sensor(url) ?? (try? ImagePipeline.shared.load(url, maxDimension: 512)).map(Histogram.picture)
+      let white = flatWhite ?? CameraColour.model(of: url).flatMap { CameraColour.toSRGB($0)?.d65 }
       DispatchQueue.main.async {
         crop = image
         histogram = counted
+        lightWhite = white
         loading = false
       }
     }
@@ -448,6 +460,36 @@ struct FocusCheck: View {
 /// came and how much of it was clipped, in numbers, for setting the exposure by.
 struct LastHistogram: View {
   let histogram: Histogram
+  /// A slide's copy, from its histogram (a RAW's from the sensor): which channels clipped and by how
+  /// much to bring the exposure down so the brightest, the sprocket holes' light, sits near 90%; the
+  /// clipped channels' light worked out from the brightest unclipped one through the light's colour
+  /// `white` (green 1). Nil where nothing clipped and the light reaches within 1½ stops of full.
+  static func slideExposure(_ h: Histogram, white: RGB?) -> String? {
+    guard h.linear else { return nil }
+    let clip = h.clipped.values, top = h.top.values, names = ["红", "绿", "蓝"]
+    func thirds(_ stops: Double) -> String {
+      let n = max(1, Int((stops * 3).rounded())), whole = n / 3, part = ["", "⅓", "⅔"][n % 3]
+      return whole == 0 ? part : "\(whole)\(part)"
+    }
+    let over = (0..<3).filter { clip[$0] > 0.001 }
+    guard !over.isEmpty else {
+      let brightest = top.max() ?? 1
+      guard brightest < 0.35 else { return nil }
+      return "反转片：最亮处离满量程还有 \(String(format: "%.1f", -log2(max(brightest, 1e-4)))) 档，可以加约 \(thirds(log2(0.9 / max(brightest, 1e-4)))) 档曝光，暗部噪点少一些"
+    }
+    let share = over.map { clip[$0] }.max() ?? 0
+    let said = "反转片：" + over.map { names[$0] }.joined(separator: "、") + String(format: "过曝（%.1f%% 的感光点到顶）", share * 100)
+    // How bright the clipped channels' light was: the unclipped channel that reads the most light
+    // for its share of the light's colour, carried across by that colour.
+    let unclipped = (0..<3).filter { clip[$0] <= 0.001 }
+    guard let white, let u = unclipped.max(by: { top[$0] / white.values[$0] < top[$1] / white.values[$1] }) else {
+      return said + "，三个通道都到顶了：曝光先降 2 档再拍一张看"
+    }
+    let level = top[u] / white.values[u], worst = over.map { level * white.values[$0] }.max() ?? 1
+    let stops = log2(worst / 0.9)
+    guard stops > 0.15 else { return said + "，曝光降 ⅓ 档" }
+    return said + "，曝光降约 \(thirds(stops)) 档，让片孔里的灯光和最亮处刚好不溢出"
+  }
   /// Stops below full.
   func ev(_ v: Double) -> String { v >= 0.999 ? "  0.0" : String(format: "%+5.1f", log2(max(v, 1e-4))) }
   var body: some View {
