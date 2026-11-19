@@ -5,6 +5,9 @@ import Foundation
 
 /// How a spot is repaired from its source, as Lightroom's Remove tool does it.
 enum HealMode: String, Codable, CaseIterable {
+  /// Patches of the film round the spot laid over it, found and made to agree with each other and
+  /// the film round them (Lightroom's Content-Aware Remove): no source of its own.
+  case remove = "内容识别"
   /// The source's texture, its colour and brightness matched to the film around the spot
   /// (Lightroom's Heal): the smooth surface the spot's rim spans plus the source less its own.
   case heal = "修复"
@@ -30,6 +33,13 @@ struct HealSpot: Codable, Equatable, Identifiable {
   /// Where the source lies from the spot, in the same coordinates (x in widths, y in heights);
   /// found when the spot is made, kept so the repair stays the same at every size.
   var shift: CGPoint
+  /// 内容识别's patches, found when the spot is made or moved and kept, so it repairs the same at
+  /// every size and each time it is read.
+  var field: HealField?
+  /// Which of the ways to lay its patches 内容识别 found (Lightroom's 刷新 tries another).
+  var seed: Int?
+  /// The spot of another frame this one was synced from (同步修复), so syncing again replaces it.
+  var copiedFrom: UUID?
 
   /// The point the spot is pinned at on the picture: its first.
   var anchor: CGPoint { path.first ?? .zero }
@@ -53,8 +63,10 @@ extension Array where Element == HealSpot {
     }
     for s in self {
       for byte in s.id.uuidString.utf8 { mix(UInt64(byte)) }
-      mix(s.mode == .heal ? 1 : 2)
+      mix(s.mode == .heal ? 1 : s.mode == .clone ? 2 : 3)
       for v in [s.radius, s.feather, s.opacity, Double(s.shift.x), Double(s.shift.y)] { mix(v.bitPattern) }
+      mix(s.field?.key ?? 0)
+      mix(UInt64(bitPattern: Int64(s.seed ?? 0)))
       for p in s.path { mix(Double(p.x).bitPattern); mix(Double(p.y).bitPattern) }
     }
     return "heal\(count)-" + String(hash, radix: 16)
@@ -79,6 +91,65 @@ enum HealFill {
     guard var buffer = HealBuffer(image) else { return image }
     for spot in spots { repair(spot, in: &buffer, rect: rect) }
     return buffer.image(like: image) ?? image
+  }
+
+  /// The same, the repairs kept under `base` (what `image` is: the frame, its rect, its size and
+  /// what it was read from) as they are made: a spot added, changed or taken away puts back what
+  /// the spots from it on wrote over and repairs only those again, not all of them.
+  static func apply(_ spots: [HealSpot], to image: CGImage, rect: NormalRect, keeping base: String) -> CGImage {
+    guard !spots.isEmpty, rect.width > 0, rect.height > 0 else { return image }
+    var state: HealProgress.State
+    if let kept = HealProgress.shared.take(base), kept.buffer.width == image.width, kept.buffer.height == image.height {
+      state = kept
+    } else {
+      guard let buffer = HealBuffer(image) else { return image }
+      state = HealProgress.State(base: base, source: image, spots: [], buffer: buffer, patches: [])
+    }
+    var same = 0
+    while same < min(state.spots.count, spots.count), state.spots[same] == spots[same] { same += 1 }
+    while state.spots.count > same {
+      state.spots.removeLast()
+      restore(state.patches.removeLast(), in: &state.buffer)
+    }
+    for spot in spots[same...] {
+      state.patches.append(repair(spot, in: &state.buffer, rect: rect))
+      state.spots.append(spot)
+    }
+    let repaired = state.buffer.image(like: image) ?? image
+    HealProgress.shared.put(state, repaired: spots.count - same)
+    return repaired
+  }
+
+  /// The box of a picture a repair wrote in, as it was before.
+  struct Patch {
+    var x = 0, y = 0, width = 0, height = 0
+    var data = [UInt16]()
+  }
+  static func saved(_ c: Cover, in buffer: HealBuffer) -> Patch {
+    var data = [UInt16](repeating: 0, count: c.width * c.height * 4)
+    let W = buffer.width
+    buffer.data.withUnsafeBufferPointer { p in
+      data.withUnsafeMutableBufferPointer { d in
+        for row in 0..<c.height {
+          let from = ((c.y + row) * W + c.x) * 4
+          for i in 0..<(c.width * 4) { d[row * c.width * 4 + i] = p[from + i] }
+        }
+      }
+    }
+    return Patch(x: c.x, y: c.y, width: c.width, height: c.height, data: data)
+  }
+  /// What `patch` saved put back.
+  static func restore(_ patch: Patch, in buffer: inout HealBuffer) {
+    guard patch.width > 0, patch.height > 0 else { return }
+    let W = buffer.width
+    buffer.data.withUnsafeMutableBufferPointer { p in
+      patch.data.withUnsafeBufferPointer { d in
+        for row in 0..<patch.height {
+          let to = ((patch.y + row) * W + patch.x) * 4
+          for i in 0..<(patch.width * 4) { p[to + i] = d[row * patch.width * 4 + i] }
+        }
+      }
+    }
   }
 
   /// The brush in a picture's pixels: its way, its radius and its source's shift.
@@ -152,16 +223,24 @@ enum HealFill {
   }
 
   /// The log a repair works in: of the 16-bit value, 64 added so the darkest noise stays finite.
-  @inline(__always) static func lg(_ v: UInt16) -> Float { log(Float(v) + 64) }
+  @inline(__always) static func lg(_ v: UInt16) -> Float { logs[Int(v)] }
+  /// `lg` for every 16-bit value, looked up: 内容识别 reads each pixel's patches dozens of times.
+  static let logs: [Float] = (0..<65536).map { log(Float($0) + 64) }
   @inline(__always) static func ex(_ l: Float) -> UInt16 { UInt16(max(0, min(65535, (exp(l) - 64).rounded()))) }
 
-  /// One spot repaired in place.
-  static func repair(_ spot: HealSpot, in buffer: inout HealBuffer, rect: NormalRect) {
+  /// One spot repaired in place; what it wrote over, as it was.
+  @discardableResult
+  static func repair(_ spot: HealSpot, in buffer: inout HealBuffer, rect: NormalRect) -> Patch {
     let W = buffer.width, H = buffer.height
     let b = brush(spot, width: W, height: H, rect: rect)
-    guard let c = cover(b, width: W, height: H) else { return }
+    guard let c = cover(b, width: W, height: H) else { return Patch() }
     let n = c.width * c.height, opacity = Float(max(0, min(1, spot.opacity)))
-    guard opacity > 0 else { return }
+    guard opacity > 0 else { return Patch() }
+    let before = saved(c, in: buffer)
+    if spot.mode == .remove {
+      HealSynth.lay(spot, cover: c, in: &buffer, rect: rect, opacity: opacity)
+      return before
+    }
     func source(_ x: Int, _ y: Int) -> Int {
       let sx = max(0, min(W - 1, x + b.shift.x)), sy = max(0, min(H - 1, y + b.shift.y))
       return (sy * W + sx) * 4
@@ -183,7 +262,7 @@ enum HealFill {
             p[at + k] = UInt16(max(0, min(65535, (t + a * (s - t)).rounded())))
           }
         }
-      case .heal:
+      case .heal, .remove:
         // The rim: the film just outside the spot, where the membrane is pinned to the difference
         // between the film and the source.
         var rim = [Bool](repeating: false, count: n)
@@ -211,6 +290,7 @@ enum HealFill {
         }
       }
     }
+    return before
   }
 
   /// The free pixels of `v` given the smoothest surface through the fixed ones around them (a
@@ -289,8 +369,8 @@ enum HealFill {
   /// colour itself; as they are, for Clone), with about as much texture inside as the spot's rim
   /// has; clear of the spot itself, of the picture's edges, of the boxes `avoiding` and of the film
   /// `spots` take (other spots, as their brushes cover it; all in the same coordinates). Tried in
-  /// sixteen directions at three distances each; the nearer of two alike wins. In the spot's
-  /// coordinates; nil when no place fits.
+  /// sixteen directions (and straight across a long stroke) at three distances each; the nearer of
+  /// two alike wins. In the spot's coordinates; nil when no place fits.
   static func findShift(for spot: HealSpot, in image: CGImage, rect: NormalRect, avoiding: [CGRect] = [], spots: [HealSpot] = []) -> CGPoint? {
     guard let buffer = HealBuffer(image) else { return nil }
     return findShift(for: spot, in: buffer, rect: rect, avoiding: avoiding, spots: spots)
@@ -329,7 +409,7 @@ enum HealFill {
       let x = c.x + i % c.width + ox, y = c.y + i / c.width + oy
       return lg(data[(y * W + x) * 4 + k])
     }
-    // The spot's rim, each channel less its mean, and its texture (the spread of its green).
+    // The spot's rim, each channel less its mean, and its texture (each channel's spread).
     var mine = [[Float]](repeating: [], count: 3), means = [Float](repeating: 0, count: 3)
     for k in 0..<3 {
       mine[k] = rim.map { value($0, 0, 0, k) }
@@ -339,7 +419,7 @@ enum HealFill {
       let m = v.reduce(0, +) / Float(v.count)
       return sqrt(v.reduce(0) { $0 + ($1 - m) * ($1 - m) } / Float(v.count))
     }
-    let texture = spread(mine[1])
+    let texture = (0..<3).map { spread(mine[$0]) }
     // Where not to take from, pixel by pixel: the boxes, and the film the other spots' brushes
     // cover, a little round each.
     var taken = [Bool](repeating: false, count: W * H)
@@ -361,8 +441,11 @@ enum HealFill {
     let read = (holes + rim).map { (x: c.x + $0 % c.width, y: c.y + $0 / c.width) }
     let all = holes.map { CGPoint(x: Double($0 % c.width), y: Double($0 / c.width)) }
     var best: (score: Double, x: Int, y: Int)?
-    for step in 0..<16 {
-      let angle = Double(step) / 16 * 2 * .pi
+    // Sixteen ways round, and a long stroke's two across it, the way a wire or a scratch is best
+    // mended from the film beside it.
+    var angles = (0..<16).map { Double($0) / 16 * 2 * .pi }
+    if let across = acrossAngle(all) { angles += [across, across + .pi] }
+    for angle in angles {
       let ux = cos(angle), uy = sin(angle)
       let along = all.map { Double($0.x) * ux + Double($0.y) * uy }
       let extent = (along.max() ?? 0) - (along.min() ?? 0) + 8
@@ -387,8 +470,12 @@ enum HealFill {
           }
           score += Double(sum / Float(rim.count))
         }
-        let inner = spread(holes.map { value($0, ox, oy, 1) })
-        score += 2 * Double((inner - texture) * (inner - texture))
+        // As much texture inside as round the spot, in each channel: the rim's differences alone
+        // favour smooth film (two textures differ by both their spreads, smooth film by one).
+        for ch in 0..<3 {
+          let inner = spread(holes.map { value($0, ox, oy, ch) })
+          score += 4 * Double((inner - texture[ch]) * (inner - texture[ch]))
+        }
         // The nearest of the three a little favoured.
         score *= 1 + 0.06 * Double(k)
         if best == nil || score < best!.score { best = (score, ox, oy) }
@@ -396,6 +483,28 @@ enum HealFill {
     }
     guard let best else { return nil }
     return CGPoint(x: Double(best.x) / sx, y: Double(best.y) / sy)
+  }
+
+  /// The way across a long thin spot (a stroke along a wire, a scratch), from its pixels' spread:
+  /// nil for one not at least three times as long as it is wide.
+  static func acrossAngle(_ points: [CGPoint]) -> Double? {
+    guard points.count > 8 else { return nil }
+    let n = Double(points.count)
+    let mx = points.reduce(0) { $0 + Double($1.x) } / n, my = points.reduce(0) { $0 + Double($1.y) } / n
+    var xx = 0.0, yy = 0.0, xy = 0.0
+    for p in points {
+      let dx = Double(p.x) - mx, dy = Double(p.y) - my
+      xx += dx * dx
+      yy += dy * dy
+      xy += dx * dy
+    }
+    // The spread's two axes: the long one's variance over the short one's is the length's square
+    // over the width's.
+    let mean = (xx + yy) / 2, half = sqrt(max(0, (xx - yy) * (xx - yy) / 4 + xy * xy))
+    let long = mean + half, short = max(1e-9, mean - half)
+    guard long / short >= 9 else { return nil }
+    let along = 0.5 * atan2(2 * xy, xx - yy)
+    return along + .pi / 2
   }
 }
 
@@ -429,5 +538,49 @@ struct HealBuffer {
       width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: width * 8, space: space,
       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+  }
+}
+
+/// The repairs of the last few pictures kept as they were made, so a spot added, changed or taken
+/// away repairs only the spots from it on: each picture repaired so far, with what each of its
+/// spots wrote over, to put back.
+final class HealProgress {
+  static let shared = HealProgress()
+  struct State {
+    /// What the picture is: the frame, its rect, its size and what it was read from.
+    var base: String
+    /// The picture as read, held so what it was read from is not let go and another read put in
+    /// its place under the same name.
+    var source: CGImage
+    var spots: [HealSpot]
+    var buffer: HealBuffer
+    /// What each spot wrote over, one for each, in order.
+    var patches: [HealFill.Patch]
+  }
+  private let lock = NSLock()
+  private var states = [State]()
+  /// The state kept for `base`, taken out while it is worked on (another reading the same picture
+  /// meanwhile starts from the picture as read).
+  func take(_ base: String) -> State? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let i = states.firstIndex(where: { $0.base == base }) else { return nil }
+    return states.remove(at: i)
+  }
+  /// How many spots the last picture put back had repaired again (for the self-test).
+  private(set) var lastRepaired = 0
+  func put(_ state: State, repaired: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    lastRepaired = repaired
+    states.removeAll { $0.base == state.base }
+    states.insert(state, at: 0)
+    if states.count > 2 { states.removeLast(states.count - 2) }
+  }
+  /// All let go (the self-test's, between checks).
+  func clear() {
+    lock.lock()
+    defer { lock.unlock() }
+    states.removeAll()
   }
 }

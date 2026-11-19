@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 
 /// 修复 on the canvas, as Lightroom's Remove tool: a click paints out a round spot, a drag a
 /// stroke (⇧ along a level or upright line), each from a source found nearby; the chosen spot shows
@@ -57,7 +58,7 @@ extension FilmCanvasView {
   func healHit(_ p: CGPoint) -> (id: UUID, source: Bool)? {
     guard let model, let frame = model.selected, let spots = frame.heals, !spots.isEmpty else { return nil }
     func reach(_ s: HealSpot) -> CGFloat { max(6, healScreenRadius(s.radius, at: s.anchor, frame)) }
-    if let chosen = model.selectedHeal {
+    if let chosen = model.selectedHeal, chosen.mode != .remove {
       let moved = chosen.path.map { CGPoint(x: $0.x + chosen.shift.x, y: $0.y + chosen.shift.y) }
       if healDistance(p, moved, frame) <= reach(chosen) { return (chosen.id, true) }
     }
@@ -111,9 +112,10 @@ extension FilmCanvasView {
       if hold.source {
         spot.shift = CGPoint(x: hold.spot.shift.x + dx, y: hold.spot.shift.y + dy)
       } else {
-        // The spot moves; its source stays where it was on the picture.
+        // The spot moves; its source stays where it was on the picture (内容识别 has none: its
+        // patches are found again where it is let go).
         spot.path = hold.spot.path.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
-        spot.shift = CGPoint(x: hold.spot.shift.x - dx, y: hold.spot.shift.y - dy)
+        if spot.mode != .remove { spot.shift = CGPoint(x: hold.spot.shift.x - dx, y: hold.spot.shift.y - dy) }
       }
       healDraft = spot
       overlay.needsDisplay = true
@@ -140,7 +142,7 @@ extension FilmCanvasView {
     return false
   }
   /// 修复's keys, as Lightroom's: [ ] the brush's size (and the chosen spot's), with ⇧ its
-  /// feather; / another source for the chosen spot.
+  /// feather; / another source for the chosen spot; A 显示斑点.
   func healKey(_ event: NSEvent) -> Bool {
     guard let model, model.tool == .heal, model.singleView,
       event.modifierFlags.intersection([.command, .control, .option]).isEmpty
@@ -153,6 +155,11 @@ extension FilmCanvasView {
         let range = HealBrush.sizes
         model.setHealBrush { $0.size = max(range.lowerBound, min(range.upperBound, $0.size * (up ? 1.15 : 1 / 1.15))) }
       }
+      needsDisplay = true
+      return true
+    }
+    if event.charactersIgnoringModifiers?.lowercased() == "a", !event.modifierFlags.contains(.shift) {
+      model.healVisualize.toggle()
       needsDisplay = true
       return true
     }
@@ -182,7 +189,8 @@ extension FilmCanvasView {
   // MARK: Marks
 
   /// The frame's spots on the picture: each outlined, the chosen one with its source dashed and a
-  /// line from the source to it; the stroke being painted; and the brush where the pointer is.
+  /// line from the source to it (内容识别's have none); the stroke being painted; and the brush
+  /// where the pointer is.
   func drawHeals(_ frame: FilmFrame) {
     guard let model else { return }
     NSGraphicsContext.saveGraphicsState()
@@ -194,7 +202,7 @@ extension FilmCanvasView {
       let chosen = s.id == model.healSelected
       guard let target = healOutline(s.path, radius: s.radius, frame) else { continue }
       outline(target, width: chosen ? 1.5 : 1, alpha: chosen ? 1 : 0.6, dashed: false)
-      guard chosen else { continue }
+      guard chosen, s.mode != .remove else { continue }
       let moved = s.path.map { CGPoint(x: $0.x + s.shift.x, y: $0.y + s.shift.y) }
       guard let source = healOutline(moved, radius: s.radius, frame) else { continue }
       outline(source, width: 1.5, alpha: 1, dashed: true)
@@ -231,6 +239,29 @@ extension FilmCanvasView {
       }
     }
   }
+  /// 显示斑点's layer over the picture while 修复 is in hand with it on, else hidden: on a layer of its
+  /// own, so the brush moving over it redraws only the marks.
+  func placeHealVisual() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard let model, model.singleView, model.tool == .heal, model.healVisualize, let picture = shown,
+      let visual = healVisualized(picture, level: model.healVisualizeLevel)
+    else {
+      if !healVisualLayer.isHidden { healVisualLayer.isHidden = true }
+      return
+    }
+    if (healVisualLayer.contents as AnyObject?) !== visual { healVisualLayer.contents = visual }
+    if healVisualLayer.frame != imageRect { healVisualLayer.frame = imageRect }
+    healVisualLayer.isHidden = false
+  }
+  /// The picture as 显示斑点 shows it, kept for the picture and the level.
+  private func healVisualized(_ picture: CGImage, level: Double) -> CGImage? {
+    if let kept = healVisual, kept.source === picture, kept.level == level { return kept.image }
+    guard let image = HealVisual.spots(picture, level: level) else { return nil }
+    healVisual = (picture, level, image)
+    return image
+  }
   /// A mark in white over a dark rim, legible on any picture.
   private func outline(_ path: NSBezierPath, width: CGFloat, alpha: CGFloat, dashed: Bool) {
     path.setLineDash(nil, count: 0, phase: 0)
@@ -242,5 +273,24 @@ extension FilmCanvasView {
     NSColor.white.withAlphaComponent(alpha).setStroke()
     path.stroke()
     path.setLineDash(nil, count: 0, phase: 0)
+  }
+}
+
+/// 显示斑点, as Lightroom's Visualize Spots: the picture's fine detail alone (its brightness less
+/// itself blurred a little, either way), white where it is more than the level lets through, on
+/// black, so specks of dust, hairs and scratches stand out of the smooth film round them.
+enum HealVisual {
+  static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+  /// `level` 0 shows only the strongest detail, 1 nearly all of it.
+  static func spots(_ picture: CGImage, level: Double) -> CGImage? {
+    let input = CIImage(cgImage: picture)
+    let grey = input.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 1])
+    let blurred = grey.clampedToExtent().applyingGaussianBlur(sigma: 2.5).cropped(to: input.extent)
+    let detail = grey.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: blurred])
+    let t = max(0, min(1, level))
+    // Halfway shows sharp specks and edges only, the film's texture mostly black.
+    let threshold = 0.012 + 0.3 * (1 - t) * (1 - t)
+    let marked = detail.applyingFilter("CIColorThreshold", parameters: ["inputThreshold": threshold])
+    return context.createCGImage(marked, from: input.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
   }
 }

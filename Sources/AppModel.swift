@@ -2442,6 +2442,12 @@ final class AppModel: ObservableObject {
   /// 修复's brush for the next spot (`HealBrush`), and the spot chosen on the canvas.
   @Published var healBrush = HealBrush()
   @Published var healSelected: UUID?
+  /// 显示斑点 (Lightroom's Visualize Spots, A): the picture as its fine detail alone, white on
+  /// black, so dust and scratches stand out; and how much of it shows, 0 the strongest only.
+  @Published var healVisualize = false
+  @Published var healVisualizeLevel = 0.5
+  /// What 同步修复 is doing, while it runs.
+  @Published var healSync: String?
   /// The picture's file, whole and small, as it reads for the edge base: crosstalk taken out as
   /// the frame has it.
   private func edgeSource(for frame: FilmFrame, maxDimension: Int = 800) throws -> CGImage? {

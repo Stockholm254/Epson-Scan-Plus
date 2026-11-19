@@ -83,6 +83,8 @@ final class FilmCanvasView: NSView {
   /// dragged, and all of a zoom's.
   let pictureLayer = CALayer()
   let detailLayer = CALayer()
+  /// 显示斑点's picture over the frame's, while it is shown.
+  let healVisualLayer = CALayer()
   /// What lies over the picture (`drawOverlays`), above its layers.
   let overlay = CanvasOverlay()
   /// Lies on the light table in the contact view.
@@ -101,7 +103,7 @@ final class FilmCanvasView: NSView {
     wantsLayer = true
     clipsToBounds = true
     layer?.masksToBounds = true
-    for picture in [pictureLayer, detailLayer] {
+    for picture in [pictureLayer, detailLayer, healVisualLayer] {
       picture.isHidden = true
       picture.contentsGravity = .resize
       picture.minificationFilter = .trilinear
@@ -111,6 +113,7 @@ final class FilmCanvasView: NSView {
     }
     layer?.insertSublayer(pictureLayer, at: 0)
     layer?.insertSublayer(detailLayer, above: pictureLayer)
+    layer?.insertSublayer(healVisualLayer, above: detailLayer)
     overlay.canvas = self
     overlay.frame = bounds
     addSubview(overlay)
@@ -249,6 +252,8 @@ final class FilmCanvasView: NSView {
   var healStrokeStart: CGPoint?
   var healHold: (id: UUID, source: Bool, from: CGPoint, spot: HealSpot)?
   var healDraft: HealSpot?
+  /// 显示斑点's picture, for the picture and the level it was made at.
+  var healVisual: (source: CGImage, level: Double, image: CGImage)?
   /// A press on a frame's box on the scanner's contact sheet in ① (`cropsOnTable`): its corner,
   /// its edge or inside it, and where. Until it moves it is a click, which opens the frame; moved,
   /// the box follows the pointer (`tableCropping`) and the frame is cropped there when let go.
@@ -1047,7 +1052,8 @@ final class FilmCanvasView: NSView {
     {
       drawDust(dust, frame: frame, aspect: model.shownAspect(frame))
     }
-    // 修复's spots, its stroke and its brush, while it is in hand.
+    // 修复's spots, its stroke and its brush, while it is in hand; 显示斑点 under them.
+    placeHealVisual()
     if model.singleView, model.tool == .heal, let frame = model.selected { drawHeals(frame) }
     // Where the film base was read: the spot picked by hand always in ②; the frame's edges read
     // asked for, or while a base is being picked.

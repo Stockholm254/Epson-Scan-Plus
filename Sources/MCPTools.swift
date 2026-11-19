@@ -27,7 +27,7 @@ enum MCPTools {
     "x": number("横向位置，0 为画面左边，1 为右边（单张视图中看到的方向）", 0...1),
     "y": number("纵向位置，0 为画面上边，1 为下边", 0...1),
   ]
-  static let tools: [Tool] = conversionTools + leakTools
+  static let tools: [Tool] = conversionTools + healTools + leakTools
   private static let conversionTools: [Tool] = [
     Tool(name: "get_state", description: "读取当前工程和选中画面的转换状态：胶片预设与各通道斜率、片基 RGB 及来源、全卷斜率估计（roll_estimate_slopes，开关在 roll.slope_estimate）、白平衡、色阶、影调、扫描与对齐信息，以及负片密度和正片各通道的百分位与溢出比例；sdr_range 给出进入两端之前（自动色阶定出的黑为 0、白为 1）白点以上的比例、最亮 0.1% 的位置和高出白点几档、屏幕上从哪里起是纯白或纯黑，以及屏幕上纯白、纯黑的比例。还有：frame.light_leak 是这张的去漏光（applied：修复在转换里，③ 在修好的照片上调色；job_not_applied：去漏光页有任务、修复还没用到 ③）；画面的裁切、拉直、来源文件、是否从传感器读出和去串色、手动取过哪些点；预设的类型和说明（适用条件写在里面），这一卷关了「用标定」时 preset 是转换实际用的胶片，roll_preset 是这一卷选的标定预设；frame.flat_field 是这张除的平场（来自哪张空白帧、名字、最暗处的比例）；slopes_in_use 是转换实际用的斜率和它来自哪里（标定预设、全卷斜率估计或预设）；analysis 是自动分析实际定出的片基、白平衡、色阶两端（对数曝光）和高光伸到多远；tone 里的高光、阴影、去色噪；curves 是现有的色调曲线（有改动的通道和它们的控制点，空表示没有曲线）；roll 是整卷同一白平衡 / 色阶、去串色和标定点数。调整前先调用。", properties: [:]),
     Tool(name: "list_frames", description: "列出本卷所有画面：编号、是否勾选、是否显示（selected）、是否和它一起选中（chosen）、是否已正式扫描及 dpi、方向、镜像、拉直、裁切、来源文件，和手动取过的片基、中性灰；stars、flag（picked / rejected）、label（red…purple）是 Lightroom 式的标记，没有就不列；light_leak 是去漏光的状态（applied / job_not_applied，没有就不列）。", properties: [:]),
@@ -143,6 +143,7 @@ enum MCPTools {
     - 翻拍预设的斜率属于那台相机和那组灯，灯的配比变了也照样成立；它记下的中性却是标定那次的灯光。套用以后整体偏色、而白色或灰色的东西彼此一致时，在它们上面 pick_neutral 重新配平就好，不必重做标定。
     - 翻拍灯（get_state 的 roll.copy_light）：RGB 三色灯去串色；高显色白灯下反转片按相机的色彩矩阵读（frame.camera_colour），白点按平场的空白帧。白光翻拍的反转片整卷发绿、发灰、片孔发粉时，多半是翻拍灯还是 RGB：用 set_copy_light 设成 white，卷里有空白帧（拿走片子只拍灯）时用 make_flat 把它设成平场，白点就是这盏灯。
     - 画面的方向和镜像这里改不了，要请用户在 App 里转。
+    - 去掉污点、划痕、电线、行人这类杂物用 heal_add（像 App 里的「修复」）：先 preview 找到它，points 给它的位置（一个点或沿着它的几个点），size 要让笔刷连同一圈边把它整个盖住；跨过不同东西的用 remove（内容识别），天空、墙上的小斑点用 heal。修完 preview 看，不好时 heal_refresh 换一种补法或取样，或 undo 后换大一点的笔刷再修。只在用户要求时去掉画面里的东西。
     - 要看图库里别的卷，或某个预设有哪些卷在用、适用条件（说明里写着去串色要开还是关），用 list_rolls 和 list_presets，都只读。
     - 星级、旗标和颜色标签：list_frames 读，set_marks 设；select_by_marks 按标记一起选中几张，之后 apply_grading_preset、set_marks 作用于所选的每一张。
     预设标定（calibration_*）定的是这种胶片在这台设备上各通道的反差（斜率），让灰从暗到亮都是灰；它还记下中性落在哪里，用这个预设时白平衡按它配平（开着自动也一样），所以取点时那种光下的灰是灰。它不套色卡，胶片的风格保留。
@@ -1064,6 +1065,7 @@ enum MCPTools {
       return [["type": "text", "text": "已撤销「\(undone)」。"]]
     default:
       if name.hasPrefix("leak_") { return try runLeak(name, arguments, model) }
+      if name.hasPrefix("heal_") { return try runHeal(name, arguments, model) }
       throw DeskError.message("没有名为 \(name) 的工具。")
     }
   }
