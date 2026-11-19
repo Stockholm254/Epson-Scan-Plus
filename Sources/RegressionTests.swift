@@ -56,6 +56,7 @@ enum RegressionTests {
     try CopyLightTests.run(folder: folder)
     try CameraColourTests.run(folder: folder)
     try DustTests.run(folder: folder)
+    try HealTests.run(folder: folder)
     try FrameCropTests.run(folder: folder)
     try RollPrintTests.run(folder: folder)
     try CameraSimulationTests.run(folder: folder)

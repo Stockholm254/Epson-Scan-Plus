@@ -618,7 +618,7 @@ final class AppModel: ObservableObject {
       }
       // The base can be picked while capturing too (to set the lights by); the grey pickers, the
       // curves' picker and the de-masking region are ②'s and ③'s.
-      if page == .capture, [CanvasTool.neutral, .shadowNeutral, .region, .curvePick].contains(tool) { tool = .select }
+      if page == .capture, [CanvasTool.neutral, .shadowNeutral, .region, .curvePick, .heal].contains(tool) { tool = .select }
       // The library shows no picture: the canvas's look changes with the module it shows next,
       // against the one it showed last, so ① → 库 → ① renders nothing again.
       guard page != .library else { return }
@@ -927,6 +927,10 @@ final class AppModel: ObservableObject {
       return singleView
         ? "点一处灰尘去掉它；点已标出的圆圈，去掉的留下、留下的去掉 · Esc 退出"
         : "进入单张后点灰尘 · Esc 退出"
+    case .heal:
+      return singleView
+        ? "点一下或涂一笔去掉它 · 拖实线移动、拖虚线换取样处 · / 自动换一处 · [ ] 大小（⇧ 羽化） · ⌥ 点或 ⌫ 删掉 · Esc 退出"
+        : "进入单张后点一下或涂一笔 · Esc 退出"
     case .curve:
       let page = curveState.parametric ? "参数曲线上它所在的那段影调" : ["RGB", "红色", "绿色", "蓝色"][curveState.channel] + "曲线上它所在的那一段"
       return singleView
@@ -1010,7 +1014,7 @@ final class AppModel: ObservableObject {
     if value != tool { editRegionLock = nil }
     if value != .crop { (levelling, cropStart) = (false, nil) }
     tool = value
-    if value == .neutral || value == .shadowNeutral || value == .calibrate || value == .it8 || value == .dust || value == .region || value == .curvePick { singleView = selected != nil }
+    if value == .neutral || value == .shadowNeutral || value == .calibrate || value == .it8 || value == .dust || value == .heal || value == .region || value == .curvePick { singleView = selected != nil }
     if value == .base || value == .crop { fitView() }
     focusCanvas()
     refresh()
@@ -1729,6 +1733,7 @@ final class AppModel: ObservableObject {
     switch tool {
     case .region: setAnalysisRegion(nil)
     case .it8: undoIT8Mark()
+    case .heal: if let id = healSelected { deleteHeal(id) }
     case .calibrate:
       if calibrationPoints.isEmpty, resumableCalibration != nil { resumeCalibration() }
       guard !calibrationPoints.isEmpty else { return }
@@ -2200,6 +2205,7 @@ final class AppModel: ObservableObject {
       f.flatField = old.flatField
       f.flatID = old.flatID
       f.dust = old.dust
+      f.heals = old.heals
       f.adjustments = old.adjustments
       (f.adjustments.rollBase, f.adjustments.rollSlopes) = (rollBase, rollSlopes)
       return f
@@ -2433,6 +2439,9 @@ final class AppModel: ObservableObject {
   }
   /// What the dust search is doing, while it runs.
   @Published var dustSearch: String?
+  /// 修复's brush for the next spot (`HealBrush`), and the spot chosen on the canvas.
+  @Published var healBrush = HealBrush()
+  @Published var healSelected: UUID?
   /// The picture's file, whole and small, as it reads for the edge base: crosstalk taken out as
   /// the frame has it.
   private func edgeSource(for frame: FilmFrame, maxDimension: Int = 800) throws -> CGImage? {
@@ -3791,7 +3800,7 @@ final class AppModel: ObservableObject {
   /// `maxDimension` overrides the preview size, for statistics that need less. `raw` leaves the
   /// scanner's stray light in, for measuring it.
   func source(for frame: FilmFrame, full: Bool = false, maxDimension: Int? = nil, raw: Bool = false) throws -> CGImage {
-    let image = dustFilled(try uncorrectedSource(for: frame, full: full, maxDimension: maxDimension), frame)
+    let image = healed(dustFilled(try uncorrectedSource(for: frame, full: full, maxDimension: maxDimension), frame), frame)
     return raw ? image : corrected(image, frame, scan: Self.readsScan(frame))
   }
   /// What dust is looked for on: the frame's pixels as read, its dust not filled, and a copy shot's
@@ -4125,7 +4134,7 @@ final class AppModel: ObservableObject {
     let graded = !original && !negative && !showsDemasked && !showsBefore
     let sharpener = graded ? Sharpening.sharpener(preferences.sharpening, frame: sharpened(frame), maxDimension: nil) : nil
     renderQueue.async {
-      let source = [frame.id.uuidString, "\(frame.rect)", frame.scanPath ?? "", frame.sourcePath ?? "", frame.dust?.signature ?? "", "\(original)",
+      let source = [frame.id.uuidString, "\(frame.rect)", frame.scanPath ?? "", frame.sourcePath ?? "", frame.dust?.signature ?? "", frame.heals?.signature ?? "", "\(original)",
         frame.flatField.map { "flat\($0.width)x\($0.height)-\($0.values.reduce(0, +))" } ?? "-", frame.crosstalk.map { "\($0.m)" } ?? "-",
         sharpener.map { "sharp \($0.radius) \($0.gamma) \($0.kernel)" } ?? "-"].joined(separator: "|")
       if self.detailSource?.key != source {
@@ -4158,7 +4167,7 @@ final class AppModel: ObservableObject {
       + (single ? " sharpening \(preferences.sharpening.map { "\($0)" } ?? "-")" : "")
       + (single && showClipping ? " clipping" : "") + (single && showsBefore ? " before" : "") + (showsDemasked ? " demasked" : "")
       + (showsOriginal ? rawGains(frame).map { " gains \($0.values)" } ?? " as read" : "")
-    return [frame.id.uuidString, "\(frame.rect)", frame.scanPath ?? "", shown, conversionProfile.id, settings, frame.dust?.signature ?? "",
+    return [frame.id.uuidString, "\(frame.rect)", frame.scanPath ?? "", shown, conversionProfile.id, settings, frame.dust?.signature ?? "", frame.heals?.signature ?? "",
       frame.flatField.map { "flat\($0.values.reduce(0, +))" } ?? "-", frame.crosstalk.map { "\($0.m)" } ?? "-"]
       .joined(separator: "|")
   }

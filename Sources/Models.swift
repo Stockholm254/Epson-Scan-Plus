@@ -966,6 +966,9 @@ struct FilmFrame: Identifiable, Codable {
   var flatID: String? = nil
   /// Dust found on the film or marked by hand, filled as the frame is read; nil until looked for.
   var dust: DustState? = nil
+  /// Spots painted out with 修复 (heal or clone), repaired as the frame is read after its dust, in
+  /// the order they were made; nil for none.
+  var heals: [HealSpot]? = nil
   var captureRect: NormalRect { scanRect ?? rect }
   var hasFullResolution: Bool {
     sourcePath != nil || (scanPath != nil && captureRect.contains(rect))
@@ -1266,7 +1269,7 @@ extension CanvasTool {
     switch self {
     // The crop is each step's: ②'s crops the frame on the film, ③'s the picture (`AppModel.composing`).
     case .region, .base, .dust, .calibrate, .it8: return .demask
-    case .neutral, .shadowNeutral, .curve, .curvePick: return .grade
+    case .neutral, .shadowNeutral, .curve, .curvePick, .heal: return .grade
     default: return nil
     }
   }
@@ -1282,6 +1285,8 @@ enum CanvasTool: String, CaseIterable {
   case calibrate = "标定中性点"
   case it8 = "IT8 色卡"
   case dust = "灰尘"
+  /// Lightroom's Remove tool (Q): a click or a stroke painted out from a source nearby, healed or cloned.
+  case heal = "修复"
   /// Lightroom's targeted adjustment of the curves: a place on the picture held and dragged up or
   /// down moves the curve taken where that place lies on it. Its key is in the curves section.
   case curve = "曲线目标调整"
@@ -1307,6 +1312,7 @@ enum CanvasTool: String, CaseIterable {
     case .calibrate: return "target"
     case .it8: return "squareshape.split.3x3"
     case .dust: return "aqi.medium"
+    case .heal: return "bandage"
     case .curve: return "scope"
     case .curvePick: return CurvePick.point.symbol
     }
@@ -1318,6 +1324,7 @@ enum CanvasTool: String, CaseIterable {
     case .region: return "去色罩"
     case .base: return "片基"
     case .neutral: return "中性灰"
+    case .heal: return "修复"
     default: return nil
     }
   }
@@ -1340,6 +1347,8 @@ enum CanvasTool: String, CaseIterable {
     case .neutral: return "n"
     // As in Capture One.
     case .curvePick: return "u"
+    // As Lightroom's Remove tool.
+    case .heal: return "q"
     case .shadowNeutral, .calibrate, .it8, .dust, .curve: return nil
     }
   }
@@ -1355,6 +1364,7 @@ enum CanvasTool: String, CaseIterable {
     case .calibrate: what = "标定中性点：点选灰卡等中性灰，生成这台扫描仪或这次翻拍的预设"
     case .it8: what = "IT8 色卡：按提示点色卡上的 6 个点"
     case .dust: what = "点选灰尘：在单张上点一处灰尘去掉它，点标出的圆圈改成留下或去掉"
+    case .heal: what = "修复：像 Lightroom 的移除工具，在单张上点一下或涂一笔去掉污点、划痕、杂物，从旁边自动找一块来补；拖虚线圈换取样的地方"
     case .curve: what = "曲线目标调整：在单张上按住要调的地方上下拖，调它在曲线上的那一段"
     case .curvePick: what = "曲线取点：取曲线点在当前曲线上加一个点；取中性点让点到的灰在它那个亮度上变灰（R、G、B 曲线各加一点）"
     }

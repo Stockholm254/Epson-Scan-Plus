@@ -406,7 +406,7 @@ struct ContentView: View {
       // own crop and straightening, as Lightroom's R, and the neutral grey).
       let grading = m.page == .convert && m.convertStep == .grade
       let tools: [CanvasTool] = m.page == .capture ? [.select, .crop, .base]
-        : m.convertStep == .demask ? [.select, .crop, .region, .base] : m.settings.isMonochrome ? [.select, .crop] : [.select, .crop, .neutral]
+        : m.convertStep == .demask ? [.select, .crop, .region, .base] : m.settings.isMonochrome ? [.select, .crop, .heal] : [.select, .crop, .heal, .neutral]
       ForEach(tools, id: \.self) { t in
         // The crop key pressed again finishes cropping, as the panel's key, R and C do.
         let latched = m.tool == t, ownCrop = grading && t == .crop
@@ -797,6 +797,7 @@ struct ContentView: View {
             // sharpening (a scan's by the scanner's measured MTF, a copy's by its camera's).
             leakRepairSection
             compositionSection
+            HealSection(m: m)
             ArrangedColumn(.grade, shown: SectionColumn.grade.defaults) { key in
               switch key {
               // A black and white negative is grey by its film: no white balance or colour mixer;

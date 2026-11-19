@@ -292,10 +292,14 @@ enum CanvasTests {
     try check(model.tool == .neutral, "W picks no tool: the highlight (Dmax) sampler is gone")
     key("v", code: 9)
     try check(model.tool == .select && canvas.samplingCursor == nil, "V goes back to selecting, and to the arrow")
+    key("q", code: 12)
+    try check(model.tool == .heal && model.singleView && model.convertStep == .grade, "Q picks 修复 (Lightroom's Remove), on the single frame in ③")
+    key("v", code: 9)
     model.page = .capture
     model.singleView = false
     key("c", code: 8)
-    try check(model.tool == .crop && CanvasTool.allCases.compactMap(\.shortcut).count == 6 && CanvasTool.base.help.hasSuffix("· B"),
+    try check(model.tool == .crop && CanvasTool.allCases.compactMap(\.shortcut).count == 7 && CanvasTool.base.help.hasSuffix("· B")
+      && CanvasTool.heal.help.hasSuffix("· Q"),
       "C too, each named in its button's tooltip")
     let loupeShown = model.preferences.showLoupe
     key("z", code: 6)

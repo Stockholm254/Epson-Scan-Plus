@@ -243,6 +243,12 @@ final class FilmCanvasView: NSView {
   var edge: Int?
   /// The crop's resize pointer is up (`updateCropCursor`).
   private var cropCursorShown = false
+  /// 修复 (`HealCanvas`): the stroke being painted, in the frame's coordinates, and where it began
+  /// on the canvas; a spot or its source held, from where, as it was; the spot as dragged so far.
+  var healStroke: [CGPoint]?
+  var healStrokeStart: CGPoint?
+  var healHold: (id: UUID, source: Bool, from: CGPoint, spot: HealSpot)?
+  var healDraft: HealSpot?
   /// A press on a frame's box on the scanner's contact sheet in ① (`cropsOnTable`): its corner,
   /// its edge or inside it, and where. Until it moves it is a click, which opens the frame; moved,
   /// the box follows the pointer (`tableCropping`) and the frame is cropped there when let go.
@@ -300,7 +306,7 @@ final class FilmCanvasView: NSView {
     switch model?.tool {
     case .base: return Self.filledDropper
     case .neutral, .shadowNeutral, .calibrate, .curvePick: return Self.dropper
-    case .it8, .dust, .curve: return .crosshair
+    case .it8, .dust, .curve, .heal: return .crosshair
     default: return nil
     }
   }
@@ -1041,6 +1047,8 @@ final class FilmCanvasView: NSView {
     {
       drawDust(dust, frame: frame, aspect: model.shownAspect(frame))
     }
+    // 修复's spots, its stroke and its brush, while it is in hand.
+    if model.singleView, model.tool == .heal, let frame = model.selected { drawHeals(frame) }
     // Where the film base was read: the spot picked by hand always in ②; the frame's edges read
     // asked for, or while a base is being picked.
     if model.singleView, let frame = model.selected, model.tool == .base || model.showsDemaskingMarks || model.page == .capture {
@@ -1638,6 +1646,8 @@ final class FilmCanvasView: NSView {
     hover = convert(event.locationInWindow, from: nil)
     updateCropCursor(at: hover)
     readPointer()
+    // 修复's brush follows the pointer.
+    if model?.tool == .heal, model?.singleView == true { overlay.needsDisplay = true }
   }
   override func mouseExited(with event: NSEvent) {
     hover = nil
@@ -2544,6 +2554,10 @@ final class FilmCanvasView: NSView {
       sample(at: p)
       return
     }
+    if model.tool == .heal {
+      if model.singleView { beginHeal(at: p, event: event) }
+      return
+    }
     if model.tool == .curve {
       if model.singleView { beginCurveTarget(at: p) }
       return
@@ -2635,6 +2649,7 @@ final class FilmCanvasView: NSView {
       dragCurveTarget(to: p)
       return
     }
+    if dragHeal(to: p, event: event) { return }
     if let line = levelLine {
       levelLine = (line.from, p)
       needsDisplay = true
@@ -2772,6 +2787,7 @@ final class FilmCanvasView: NSView {
       tablePress = nil
       needsDisplay = true
     }
+    if endHeal() { return }
     if let drag = composeDrag {
       composeDrag = nil
       // A box sized or moved is kept; a turn was set as it went.
@@ -2931,6 +2947,7 @@ final class FilmCanvasView: NSView {
   private var zoomSettle: DispatchWorkItem?
   var zooming: Bool { CACurrentMediaTime() < zoomingUntil }
   override func keyDown(with event: NSEvent) {
+    if healKey(event) { return }
     // ③'s crop, as Lightroom's: X swaps the box's long side and short, O the overlay, the arrows
     // move the box a point (⇧ ten).
     if let model, model.composing, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
@@ -3018,7 +3035,7 @@ final class FilmCanvasView: NSView {
       let key = event.charactersIgnoringModifiers?.lowercased(),
       let tool = CanvasTool.allCases.first(where: { $0.shortcut == key }),
       // The pickers belong to taking the mask off; capturing has only the frame tools.
-      model?.page != .capture || ![CanvasTool.base, .neutral, .shadowNeutral, .region, .curvePick].contains(tool)
+      model?.page != .capture || ![CanvasTool.base, .neutral, .shadowNeutral, .region, .curvePick, .heal].contains(tool)
     {
       // C again finishes the crop, as its key and R do.
       model?.useTool(tool == .crop && model?.tool == .crop ? .select : tool)

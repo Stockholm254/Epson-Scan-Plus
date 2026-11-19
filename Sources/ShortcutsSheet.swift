@@ -50,7 +50,16 @@ enum Shortcuts {
       Key(keys: cap(.base), does: "取片基"),
       Key(keys: cap(.neutral), does: "取中性灰"),
       Key(keys: cap(.curvePick), does: "曲线取点（取曲线点 / 取中性点）"),
+      Key(keys: cap(.heal), does: "修复，像 Lightroom 的移除：点一下或涂一笔去掉污点、划痕"),
       Key(keys: "⌫", does: "删除画框；去色罩区域工具时跟随画面"),
+    ]),
+    Group(title: "修复时", keys: [
+      Key(keys: "点 · 拖 · ⇧ 拖", does: "去掉一个圆点 · 涂一笔 · 水平或竖直的一笔"),
+      Key(keys: "[ ] · ⇧", does: "笔刷大小 · 羽化（选中一处时改它）"),
+      Key(keys: "/", does: "给选中的一处换一个取样的地方"),
+      Key(keys: "拖实线 · 拖虚线", does: "挪走选中的一处 · 换它取样的地方"),
+      Key(keys: "⌥ 点 · ⌫", does: "删掉一处 · 删掉选中的"),
+      Key(keys: "Esc · 回车", does: "取消选中，再按退出 · 完成（缩放不变）"),
     ]),
     Group(title: "裁切时", keys: [
       Key(keys: "方向键 · ⇧", does: "移动裁切 1 像素 · 10 像素"),
