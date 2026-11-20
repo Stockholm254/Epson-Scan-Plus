@@ -40,6 +40,9 @@ struct HealSpot: Codable, Equatable, Identifiable {
   var seed: Int?
   /// The spot of another frame this one was synced from (同步修复), so syncing again replaces it.
   var copiedFrom: UUID?
+  /// Where 内容识别 may take its patches from (⌘-dragged, as Lightroom's), in the same coordinates;
+  /// nil for anywhere round the spot.
+  var sampleArea: CGRect?
 
   /// The point the spot is pinned at on the picture: its first.
   var anchor: CGPoint { path.first ?? .zero }
@@ -67,6 +70,7 @@ extension Array where Element == HealSpot {
       for v in [s.radius, s.feather, s.opacity, Double(s.shift.x), Double(s.shift.y)] { mix(v.bitPattern) }
       mix(s.field?.key ?? 0)
       mix(UInt64(bitPattern: Int64(s.seed ?? 0)))
+      if let a = s.sampleArea { for v in [a.minX, a.minY, a.width, a.height] { mix(Double(v).bitPattern) } }
       for p in s.path { mix(Double(p.x).bitPattern); mix(Double(p.y).bitPattern) }
     }
     return "heal\(count)-" + String(hash, radix: 16)
@@ -371,11 +375,12 @@ enum HealFill {
   /// `spots` take (other spots, as their brushes cover it; all in the same coordinates). Tried in
   /// sixteen directions (and straight across a long stroke) at three distances each; the nearer of
   /// two alike wins. In the spot's coordinates; nil when no place fits.
-  static func findShift(for spot: HealSpot, in image: CGImage, rect: NormalRect, avoiding: [CGRect] = [], spots: [HealSpot] = []) -> CGPoint? {
+  static func findShift(for spot: HealSpot, in image: CGImage, rect: NormalRect, avoiding: [CGRect] = [], spots: [HealSpot] = [], within: CGRect? = nil) -> CGPoint? {
     guard let buffer = HealBuffer(image) else { return nil }
-    return findShift(for: spot, in: buffer, rect: rect, avoiding: avoiding, spots: spots)
+    return findShift(for: spot, in: buffer, rect: rect, avoiding: avoiding, spots: spots, within: within)
   }
-  static func findShift(for spot: HealSpot, in buffer: HealBuffer, rect: NormalRect, avoiding: [CGRect], spots: [HealSpot] = []) -> CGPoint? {
+  /// `within`, in the coordinates: all of the source inside it.
+  static func findShift(for spot: HealSpot, in buffer: HealBuffer, rect: NormalRect, avoiding: [CGRect], spots: [HealSpot] = [], within: CGRect? = nil) -> CGPoint? {
     let W = buffer.width, H = buffer.height
     let sx = Double(W) / rect.width, sy = Double(H) / rect.height
     var zero = spot
@@ -436,6 +441,10 @@ enum HealFill {
       guard let o = cover(b, width: W, height: H) else { continue }
       for i in 0..<(o.width * o.height) where o.inside(i) { taken[(o.y + i / o.width) * W + o.x + i % o.width] = true }
     }
+    let inside = within.map { r -> (x0: Int, y0: Int, x1: Int, y1: Int) in
+      (Int(((r.minX - rect.x) * sx).rounded(.down)), Int(((r.minY - rect.y) * sy).rounded(.down)),
+       Int(((r.maxX - rect.x) * sx).rounded(.up)), Int(((r.maxY - rect.y) * sy).rounded(.up)))
+    }
     // What a source is read at: the spot's pixels and its rim, in the picture. The spot's extent
     // along each direction: shifted by more, it clears itself and its rim.
     let read = (holes + rim).map { (x: c.x + $0 % c.width, y: c.y + $0 / c.width) }
@@ -454,7 +463,9 @@ enum HealFill {
         // All of it on the picture, and none of it on film taken.
         let fits = read.allSatisfy { p in
           let x = p.x + ox, y = p.y + oy
-          return x >= 0 && x < W && y >= 0 && y < H && !taken[y * W + x]
+          guard x >= 0 && x < W && y >= 0 && y < H && !taken[y * W + x] else { return false }
+          if let inside, x < inside.x0 || x >= inside.x1 || y < inside.y0 || y >= inside.y1 { return false }
+          return true
         }
         guard fits else { continue }
         var score = 0.0

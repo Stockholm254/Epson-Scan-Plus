@@ -7,7 +7,7 @@ struct HealSection: View {
   static let info = """
     像 Lightroom 的「移除」工具：按「修复」或 Q，在单张上点一下去掉一个圆点，按住拖动涂一笔去掉一条（划痕、发丝、电线），按住 ⇧ 拖是水平或竖直的直线。松手时自动在旁边找一块来补：找边缘和这里最接近、纹理差不多的地方，避开别的修复和灰尘。
 
-    「内容识别」从这里四周的胶片取一块块小片拼过来，再和四周接上，没有取样圈，适合去掉跨过不同东西的杂物（电线、路牌、行人）；不满意按 / 换一种补法。「修复」取一块的纹理和颗粒，颜色和明暗按这里四周的胶片接上，适合天空、墙、皮肤上的斑点；「仿制」把那块原样拷过来，适合有图案、要对齐的地方，取样的地方要和这里颜色一样。
+    「内容识别」从这里四周的胶片取一块块小片拼过来，再和四周接上，没有取样圈，适合去掉跨过不同东西的杂物（电线、路牌、行人）；不满意按 / 换一种补法，或者选中它、按住 ⌘ 在画面上拖出一块「取样区」，只从那里取（⌘ 点一下清除）。「修复」取一块的纹理和颗粒，颜色和明暗按这里四周的胶片接上，适合天空、墙、皮肤上的斑点；「仿制」把那块原样拷过来，适合有图案、要对齐的地方，取样的地方要和这里颜色一样。
 
     选中的一处画实线，它取样的地方画虚线，中间一条线指过来。拖实线把它挪走（取样的地方不动），拖虚线换取样的地方；按 / 自动换一处。点别处或换工具取消选中。
 
@@ -47,6 +47,16 @@ struct HealSection: View {
         }
         row("不透明度", value: "\(Int((m.healBrush.opacity * 100).rounded()))") {
           Fader(title: "不透明度", value: Binding(get: { m.healBrush.opacity }, set: { v in m.setHealBrush { $0.opacity = v } }), range: 0...1, detent: 1)
+        }
+        if chosen?.mode == .remove {
+          HStack(spacing: 6) {
+            Text(chosen?.sampleArea == nil ? "取样区：四周 · ⌘ 拖出一块" : "取样区：画了一块").font(.system(size: 11)).foregroundStyle(.secondary)
+            Spacer()
+            if chosen?.sampleArea != nil {
+              Button("清除取样区") { m.setHealSample(nil) }.font(.system(size: 11)).help("从四周取，不再限在取样区里 · ⌘ 点一下")
+            }
+          }
+          .help("按住 ⌘ 在画面上拖出一块，选中的这一处只从那里取小片拼过来，像 Lightroom")
         }
         Toggle("显示斑点", isOn: Binding(get: { m.healVisualize }, set: { m.healVisualize = $0 }))
           .toggleStyle(.checkbox).font(.system(size: 12))

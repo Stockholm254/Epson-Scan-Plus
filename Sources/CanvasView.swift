@@ -252,6 +252,9 @@ final class FilmCanvasView: NSView {
   var healStrokeStart: CGPoint?
   var healHold: (id: UUID, source: Bool, from: CGPoint, spot: HealSpot)?
   var healDraft: HealSpot?
+  /// The sample area being ⌘-dragged for the chosen 内容识别 spot: where it began and is now, in
+  /// the frame's coordinates.
+  var healSampleDraft: (from: CGPoint, to: CGPoint)?
   /// 显示斑点's picture, for the picture and the level it was made at.
   var healVisual: (source: CGImage, level: Double, image: CGImage)?
   /// A press on a frame's box on the scanner's contact sheet in ① (`cropsOnTable`): its corner,

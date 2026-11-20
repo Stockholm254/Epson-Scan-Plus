@@ -71,26 +71,46 @@ enum HealSynth {
     var heal = zero
     heal.mode = .heal
     var clear = spots.filter { $0.id != spot.id }, start: (x: Double, y: Double)?
+    let area = spot.sampleArea
     for _ in 0...(max(0, seed) % 6) {
-      guard let found = HealFill.findShift(for: heal, in: buffer, rect: rect, avoiding: avoiding, spots: clear) else { break }
+      guard let found = HealFill.findShift(for: heal, in: buffer, rect: rect, avoiding: avoiding, spots: clear, within: area) else { break }
       start = (Double(found.x) * sx, Double(found.y) * sy)
       var there = heal
       there.path = heal.path.map { CGPoint(x: $0.x + found.x, y: $0.y + found.y) }
       clear.append(there)
     }
-    // The film round it, as far again as four of its radii, and as far as where it starts from.
+    // A sample area given: its pixels, and where the spot starts from when no place in it fits
+    // the whole spot (its middle over the area's).
+    let areaPixels = area.map { r -> (x0: Int, y0: Int, x1: Int, y1: Int) in
+      (max(0, Int(((r.minX - rect.x) * sx).rounded(.down))), max(0, Int(((r.minY - rect.y) * sy).rounded(.down))),
+       min(W, Int(((r.maxX - rect.x) * sx).rounded(.up))), min(H, Int(((r.maxY - rect.y) * sy).rounded(.up))))
+    }
+    if start == nil, let a = areaPixels {
+      start = (Double(a.x0 + a.x1) / 2 - Double(c.x) - Double(c.width) / 2, Double(a.y0 + a.y1) / 2 - Double(c.y) - Double(c.height) / 2)
+    }
+    // The film round it, as far again as four of its radii, as far as where it starts from, and
+    // over the sample area.
     let margin = max(32, Int((4 * b.radius).rounded()))
     let ox = Int((start?.x ?? 0).rounded()), oy = Int((start?.y ?? 0).rounded())
-    let wx0 = max(0, min(c.x, c.x + ox) - margin), wy0 = max(0, min(c.y, c.y + oy) - margin)
-    let wx1 = min(W, max(c.x, c.x + ox) + c.width + margin), wy1 = min(H, max(c.y, c.y + oy) + c.height + margin)
+    var wx0 = max(0, min(c.x, c.x + ox) - margin), wy0 = max(0, min(c.y, c.y + oy) - margin)
+    var wx1 = min(W, max(c.x, c.x + ox) + c.width + margin), wy1 = min(H, max(c.y, c.y + oy) + c.height + margin)
+    if let a = areaPixels {
+      (wx0, wy0, wx1, wy1) = (min(wx0, max(0, a.x0 - reach)), min(wy0, max(0, a.y0 - reach)), max(wx1, min(W, a.x1 + reach)), max(wy1, min(H, a.y1 + reach)))
+    }
     let w = wx1 - wx0, h = wy1 - wy0
     guard w > 2 * reach + 1, h > 2 * reach + 1 else { return nil }
     var hole = [Bool](repeating: false, count: w * h)
     for i in 0..<(c.width * c.height) where c.alpha[i] > 0 {
       hole[(c.y + i / c.width - wy0) * w + c.x + i % c.width - wx0] = true
     }
-    // Not to be taken from: the boxes, and the film the other spots cover.
+    // Not to be taken from: the boxes, the film the other spots cover, and with a sample area all
+    // outside it.
     var banned = [Bool](repeating: false, count: w * h)
+    if let a = areaPixels {
+      for y in 0..<h {
+        for x in 0..<w where wx0 + x < a.x0 || wx0 + x >= a.x1 || wy0 + y < a.y0 || wy0 + y >= a.y1 { banned[y * w + x] = true }
+      }
+    }
     for r in avoiding {
       let x0 = max(wx0, Int(((r.minX - rect.x) * sx).rounded(.down)) - 2), x1 = min(wx1, Int(((r.maxX - rect.x) * sx).rounded(.up)) + 2)
       let y0 = max(wy0, Int(((r.minY - rect.y) * sy).rounded(.down)) - 2), y1 = min(wy1, Int(((r.maxY - rect.y) * sy).rounded(.up)) + 2)

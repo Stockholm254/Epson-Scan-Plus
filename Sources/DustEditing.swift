@@ -6,7 +6,8 @@ extension AppModel {
   /// Whether `frame` can have its dust filled: a negative read at 16 bits (a scan, a copy shot, a
   /// 16-bit file of another scanner's); a positive or an 8-bit file has no density to look for dust by.
   func dustApplies(_ frame: FilmFrame) -> Bool {
-    guard frame.adjustments.inputIsNegative else { return false }
+    // Dust keeps light out of a slide as it does of a negative: a speck denser than the film round it.
+    guard frame.adjustments.inputIsNegative || frame.adjustments.isSlide else { return false }
     if let bits = frame.sourceBits { return bits >= 16 }
     return true
   }
@@ -27,6 +28,8 @@ extension AppModel {
   /// Green over red that a spot's excess may reach and still be dust: between 1 and the film's grey
   /// (its green slope over its red), nearer 1.
   func dustGreenOverRed(_ frame: FilmFrame) -> Double {
+    // A slide's own small things have any colour; dust, as on a negative, takes as much of each.
+    if frame.adjustments.isSlide { return 1.08 }
     let s = ImagePipeline.slopes(frame.adjustments, conversionProfile).slopes.values
     let grey = s[0] > 0 ? s[1] / s[0] : 1.28
     return min(1.15, max(1.04, 1 + 0.3 * (grey - 1)))
@@ -38,7 +41,7 @@ extension AppModel {
     guard dustSearch == nil else { return }
     let wanted = frames.filter { ids.contains($0.id) && dustApplies($0) }
     guard !wanted.isEmpty else {
-      status = "这张不能除尘：只用于 16 位的负片（扫描、翻拍）"
+      status = "这张不能除尘：只用于 16 位的负片和反转片（扫描、翻拍）"
       return
     }
     dustSearch = "找灰尘…"
@@ -87,7 +90,7 @@ extension AppModel {
   /// as found around the click, or a small round spot where nothing stands out.
   func markDust(at point: CGPoint) {
     guard let i = selectedIndex, dustApplies(frames[i]) else {
-      status = "这张不能除尘：只用于 16 位的负片（扫描、翻拍）"
+      status = "这张不能除尘：只用于 16 位的负片和反转片（扫描、翻拍）"
       return
     }
     let frame = frames[i], crop = frame.rect

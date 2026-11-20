@@ -70,6 +70,12 @@ extension FilmCanvasView {
 
   func beginHeal(at p: CGPoint, event: NSEvent) {
     guard let model, let frame = model.selected, let s = healPoint(p) else { return }
+    // ⌘ with a 内容识别 spot chosen: its sample area, dragged out (a click clears it).
+    if event.modifierFlags.contains(.command), model.selectedHeal?.mode == .remove {
+      healSampleDraft = (s, s)
+      needsDisplay = true
+      return
+    }
     if let hit = healHit(p) {
       if event.modifierFlags.contains(.option) {
         model.deleteHeal(hit.id)
@@ -93,6 +99,11 @@ extension FilmCanvasView {
   /// Whether the drag was 修复's: the stroke goes on (⇧ held, a level or upright line from where it
   /// began), or the spot or its source held moves.
   func dragHeal(to p: CGPoint, event: NSEvent) -> Bool {
+    if let draft = healSampleDraft {
+      if let s = healPoint(p) { healSampleDraft = (draft.from, s) }
+      overlay.needsDisplay = true
+      return true
+    }
     if var stroke = healStroke, let frame = model?.selected {
       if event.modifierFlags.contains(.shift), let start = healStrokeStart {
         let q = abs(p.x - start.x) >= abs(p.y - start.y) ? CGPoint(x: p.x, y: start.y) : CGPoint(x: start.x, y: p.y)
@@ -125,6 +136,14 @@ extension FilmCanvasView {
   }
   /// Whether the press let go was 修复's: the stroke painted out, or the spot moved kept.
   func endHeal() -> Bool {
+    if let draft = healSampleDraft, let model, let frame = model.selected {
+      healSampleDraft = nil
+      let a = healScreen(draft.from, frame), b = healScreen(draft.to, frame)
+      // A click (under a few points): from anywhere again.
+      model.setHealSample(hypot(a.x - b.x, a.y - b.y) < 4 ? nil : healArea(draft.from, draft.to))
+      needsDisplay = true
+      return true
+    }
     if let stroke = healStroke {
       healStroke = nil
       healStrokeStart = nil
@@ -223,6 +242,18 @@ extension FilmCanvasView {
         outline(line, width: 1.5, alpha: 1, dashed: false)
       }
     }
+    // The chosen 内容识别 spot's sample area, or the one being dragged out.
+    let area = healSampleDraft.map { healArea($0.from, $0.to) } ?? model.selectedHeal?.sampleArea
+    if let area {
+      let corners = [CGPoint(x: area.minX, y: area.minY), CGPoint(x: area.maxX, y: area.minY), CGPoint(x: area.maxX, y: area.maxY), CGPoint(x: area.minX, y: area.maxY)]
+      let path = NSBezierPath()
+      for (k, c) in corners.enumerated() {
+        let q = healScreen(c, frame)
+        if k == 0 { path.move(to: q) } else { path.line(to: q) }
+      }
+      path.close()
+      outline(path, width: 1.5, alpha: 1, dashed: true)
+    }
     let radius = model.healRadius(frame, size: model.healBrush.size)
     if let stroke = healStroke, let painted = healOutline(stroke, radius: radius, frame) {
       NSColor.white.withAlphaComponent(0.22).setFill()
@@ -238,6 +269,10 @@ extension FilmCanvasView {
         outline(NSBezierPath(ovalIn: CGRect(x: h.x - inner, y: h.y - inner, width: 2 * inner, height: 2 * inner)), width: 1, alpha: 0.6, dashed: true)
       }
     }
+  }
+  /// The box two corners span, in the frame's coordinates.
+  func healArea(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+    CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
   }
   /// 显示斑点's layer over the picture while 修复 is in hand with it on, else hidden: on a layer of its
   /// own, so the brush moving over it redraws only the marks.

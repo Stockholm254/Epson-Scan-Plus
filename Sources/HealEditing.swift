@@ -155,13 +155,14 @@ extension AppModel {
   }
 
   /// Paints out `path` (in the selected frame's coordinates; one point, a round spot) with the
-  /// brush, its source (or its patches) found nearby, as one edit.
-  func addHeal(path: [CGPoint]) {
+  /// brush, its source (or its patches, from `sampleArea` where given) found nearby, as one edit.
+  func addHeal(path: [CGPoint], sampleArea: CGRect? = nil) {
     guard let i = selectedIndex, !path.isEmpty else { return }
     let frame = frames[i], prior = frame.heals ?? []
     var spot = HealSpot(
       mode: healBrush.mode, path: path, radius: healRadius(frame, size: healBrush.size),
       feather: healBrush.feather, opacity: healBrush.opacity, shift: .zero)
+    if spot.mode == .remove { spot.sampleArea = sampleArea }
     guard prepare(&spot, frame, prior: prior, others: prior) else { return }
     recordEdit("修复", key: UUID().uuidString)
     frames[i].heals = prior + [spot]
@@ -181,7 +182,7 @@ extension AppModel {
     // What it repairs from found again where it no longer fits: 内容识别's patches once the spot
     // moves, grows or shrinks, or becomes 内容识别; a source once it stops being 内容识别.
     let again = spot.mode == .remove
-      ? spot.field == nil || old.mode != .remove || old.path != spot.path || old.radius != spot.radius
+      ? spot.field == nil || old.mode != .remove || old.path != spot.path || old.radius != spot.radius || old.sampleArea != spot.sampleArea
       : old.mode == .remove || spot.shift == .zero
     if again {
       let others = all.enumerated().filter { $0.offset != j }.map(\.element)
@@ -220,6 +221,17 @@ extension AppModel {
     changed.shift = shift
     replaceHeal(changed, name: "换修复取样处", key: UUID().uuidString)
     status = "换了一处取样"
+  }
+
+  /// The chosen 内容识别 spot's sample area (⌘-dragged, in the frame's coordinates): its patches
+  /// found again from there only; nil from anywhere round it again.
+  func setHealSample(_ area: CGRect?) {
+    guard var spot = selectedHeal, spot.mode == .remove, spot.sampleArea != area else { return }
+    spot.sampleArea = area
+    replaceHeal(spot, name: area == nil ? "清除取样区" : "设取样区", key: UUID().uuidString)
+    if selectedHeal?.sampleArea == area {
+      status = area == nil ? "取样区清除了：从四周取" : "只从取样区里取 · ⌘ 点一下清除"
+    }
   }
 
   /// Takes a spot of the selected frame away.

@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// a speck in one channel only, and the picture's own small bright thing (green above red, as the
 /// film's layers go) in busy film, left alone while neutral dust beside it is found; filled back to
 /// the grain with nothing made denser and nothing outside the spots touched; found at one size and
-/// filled at another; kept in the project; filled as the frame is read; and back after undo.
+/// filled at another; kept in the project; filled as the frame is read; and back after undo; and on a
+/// slide as on a negative.
 enum DustTests {
   static func run(folder: URL) throws {
     func check(_ value: Bool, _ label: String) throws {
@@ -211,5 +212,22 @@ enum DustTests {
       return abs(wideRead[1][i] - (0.55 + 0.2 * Double(x) / Double(w))) < 0.12
     }
     try check(wideBack, "a click takes all of a wide speck, not only its thin parts")
+
+    // A slide: dust keeps light out of it as of a negative, a speck denser than the film round it.
+    // Its frame is looked over as a negative's is, the dust found, and read filled.
+    var slide = frame
+    slide.id = UUID()
+    slide.name = "04"
+    slide.dust = nil
+    slide.adjustments.setReversal(true)
+    model.frames = [slide]
+    model.selectedID = slide.id
+    model.findDust([slide.id])
+    let end = Date().addingTimeInterval(60)
+    while model.dustSearch != nil && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    let onSlide = model.frames[0].dust?.spots ?? []
+    let slideRead = densities(try model.source(for: model.frames[0], maxDimension: w))
+    try check(model.dustApplies(slide) && onSlide.count == dust.count && before[1][speck] - slideRead[1][speck] > 0.5,
+      "a slide's dust is found as a negative's (\(onSlide.count) of \(dust.count)) and filled as it is read")
   }
 }

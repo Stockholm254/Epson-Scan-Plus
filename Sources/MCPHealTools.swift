@@ -15,6 +15,8 @@ extension MCPTools {
         "items": ["type": "array", "items": ["type": "number", "minimum": 0, "maximum": 1], "minItems": 2, "maxItems": 2]],
       "mode": ["type": "string", "enum": ["remove", "heal", "clone"], "description": "remove 内容识别（默认）、heal 修复、clone 仿制"],
       "size": healNumber("笔刷直径，占画面长边的比例", 0.002...0.3),
+      "sample_area": ["type": "array", "items": ["type": "number", "minimum": 0, "maximum": 1], "minItems": 4, "maxItems": 4,
+        "description": "只用于 remove：[x0, y0, x1, y1]，单张视图里的一块（0–1），只从这里取小片（像 Lightroom 的 ⌘ 拖出取样区）"],
     ], required: ["points"]),
     Tool(name: "heal_list", description: "列出选中的这张的修复：序号、模式、位置（单张视图里，0–1）、像素大小、羽化、不透明度，修复和仿制还有取样的地方。只读。", properties: [:]),
     Tool(name: "heal_refresh", description: "给选中的这张的第 index 处（heal_list 的序号，从 1 起）换一个取样的地方（修复、仿制），或换一种补法（内容识别，像 Lightroom 的「刷新」）。可用 undo 撤销。", properties: [
@@ -77,6 +79,14 @@ extension MCPTools {
       case "clone": mode = .clone
       default: throw DeskError.message("mode 只能是 remove、heal 或 clone。")
       }
+      var seenArea: [CGPoint]?
+      if let a = arguments["sample_area"] as? [Any] {
+        let v = a.compactMap { ($0 as? NSNumber)?.doubleValue }
+        guard v.count == 4, v.allSatisfy({ (0...1).contains($0) }), v[2] > v[0], v[3] > v[1] else {
+          throw DeskError.message("sample_area 要是 0 到 1 之间的 [x0, y0, x1, y1]，x1 > x0、y1 > y0。")
+        }
+        seenArea = [CGPoint(x: v[0], y: v[1]), CGPoint(x: v[2], y: v[1]), CGPoint(x: v[2], y: v[3]), CGPoint(x: v[0], y: v[3])]
+      }
       let size = (arguments["size"] as? NSNumber)?.doubleValue
       if let size, !HealBrush.sizes.contains(size) { throw DeskError.message("size 要在 0.002 到 0.3 之间。") }
       return try onMain {
@@ -90,7 +100,13 @@ extension MCPTools {
           model.healBrush.mode = kept.mode
           model.healBrush.size = kept.size
         }
-        model.addHeal(path: seen.map { spotPoint($0, frame, model) })
+        // The area's corners in the frame's coordinates, and the box round them.
+        let area = seenArea.map { corners -> CGRect in
+          let c = corners.map { spotPoint($0, frame, model) }
+          let xs = c.map(\.x), ys = c.map(\.y)
+          return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+        }
+        model.addHeal(path: seen.map { spotPoint($0, frame, model) }, sampleArea: area)
         guard let now = model.selected, let all = now.heals, all.count > before, let made = all.last else {
           throw DeskError.message("没有修：\(model.status)")
         }

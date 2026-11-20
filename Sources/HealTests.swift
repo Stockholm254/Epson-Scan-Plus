@@ -240,6 +240,23 @@ enum HealTests {
     var halfSum = 0.0, halfN = 0.0
     for y in 95..<105 { for x in 140..<160 { halfSum += abs(halfOut[1][y * smaller.width + x] - base[1] - halves(x * 2, 0)); halfN += 1 } }
     try check(halfSum / halfN < 0.1, String(format: "its patches kept repair a picture half the size too (%.3f D off)", halfSum / halfN))
+    // A sample area (⌘-dragged) on the dense side: every patch from inside it.
+    var limited = removal
+    limited.sampleArea = CGRect(x: 340.0 / Double(w), y: 140.0 / Double(h), width: 90.0 / Double(w), height: 120.0 / Double(h))
+    limited.field = HealSynth.field(for: limited, in: HealBuffer(blot)!, rect: .full)
+    var outsideArea = 0, inArea = 0
+    if let f = limited.field, let o = f.unpacked() {
+      for y in 0..<f.height {
+        for x in 0..<f.width {
+          let j = (y * f.width + x) * 2
+          guard o[j] != HealField.none else { continue }
+          let px = Double(x) + f.left * f.scaleX + Double(o[j]), py = Double(y) + f.top * f.scaleY + Double(o[j + 1])
+          if px < 337 || px > 433 || py < 137 || py > 263 { outsideArea += 1 } else { inArea += 1 }
+        }
+      }
+    }
+    try check(inArea > 0 && outsideArea == 0 && [limited].signature != [laid].signature,
+      "with a sample area, 内容识别 takes every patch from inside it (\(inArea) in, \(outsideArea) out)")
     let codedField = try JSONDecoder().decode(HealSpot.self, from: JSONEncoder().encode(laid))
     try check(codedField == laid && codedField.field?.unpacked() == blotField?.unpacked(), "its patches are kept in the project as found")
 
@@ -346,6 +363,14 @@ enum HealTests {
     try check(model.frames[0].heals?.count == 2 && removed?.mode == .remove && removed?.field != nil && removed?.shift == .zero,
       "内容识别 makes a spot with its patches and no source")
     if let removed {
+      // ⌘-dragged: its sample area set, its patches found again; ⌘-clicked: cleared.
+      model.healSelected = removed.id
+      let area = CGRect(x: 0.6, y: 0.5, width: 0.2, height: 0.3)
+      model.setHealSample(area)
+      let sampled = model.frames[0].heals?.last
+      try check(sampled?.sampleArea == area && sampled?.field != nil && sampled?.field != removed.field, "a sample area set finds the spot's patches again from there")
+      model.setHealSample(nil)
+      try check(model.frames[0].heals?.last?.sampleArea == nil, "and cleared, from anywhere round it again")
       model.newHealSource(removed.id)
       let refreshed = model.frames[0].heals?.last
       try check(refreshed?.seed == 1 && refreshed?.field != nil && refreshed?.field != removed.field, "/ lays a 内容识别 spot another way")
