@@ -604,5 +604,48 @@ enum CameraTests {
     } else {
       print("PASS: built without Sony's SDK, so the camera panel says so (no camera process to start)")
     }
+
+    // The live view's keys (`CameraKeys`), answered in the stage's window: space focuses, Return
+    // takes the picture; not while a field takes typing, nor in another window.
+    do {
+      let keysWindow = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 300, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+      let otherWindow = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+      let catcher = CameraKeyCatcher.Catcher(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+      let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 200, height: 24))
+      keysWindow.contentView?.addSubview(catcher)
+      keysWindow.contentView?.addSubview(field)
+      defer { catcher.removeFromSuperview() }
+      var pressed = [CameraKeys.Press]()
+      var takes = true
+      catcher.press = { pressed.append($0); return takes }
+      /// Whether the key was taken.
+      func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], held: Bool = false, in window: NSWindow? = nil) -> Bool {
+        let text = code == 49 ? " " : "\r"
+        let event = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+          windowNumber: (window ?? keysWindow).windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+          isARepeat: held, keyCode: code)!
+        return catcher.handle(event) == nil  // Own test view only; never post an OS event.
+      }
+      let plain = key(49) && key(36) && key(76)
+      try check(plain && pressed == [.focus, .shoot, .shoot],
+        "on the live view space is AF and Return (or the keypad's enter) the shutter: \(pressed)")
+      pressed = []
+      let held = key(49, held: true) && key(36, held: true)
+      let modified = key(49, .command) || key(36, .shift) || key(36, .option) || key(49, .control)
+      try check(held && !modified && pressed.isEmpty, "a key held down goes once, and with ⌘, ⇧, ⌥ or ⌃ the keys are not the camera's")
+      takes = false
+      let refused = key(36)
+      takes = true
+      try check(!refused && pressed == [.shoot], "a key the camera does not take now (not connected, a picture on its way) goes on as usual")
+      pressed = []
+      keysWindow.makeFirstResponder(field)
+      let typing = key(49) || key(36)
+      keysWindow.makeFirstResponder(nil)
+      let elsewhere = key(49, in: otherWindow)
+      let after = key(49)
+      try check(!typing && !elsewhere && after && pressed == [.focus],
+        "not while a field takes typing (a roll's name, its notes), nor in another window: \(pressed)")
+    }
   }
 }

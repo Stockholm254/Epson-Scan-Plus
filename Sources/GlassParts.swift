@@ -35,6 +35,9 @@ private struct GlassPane: ViewModifier {
 /// sent it takes no press and shows the system's spinner; a ring goes off round it each time the
 /// shutter goes.
 struct ShutterKey: View {
+  /// The key's face, a circle this wide inside the system's large control padding; AF beside it is
+  /// as large (`AFKey`).
+  static let face: CGFloat = 40
   let enabled: Bool
   /// A picture still on its way: the key takes no press until it is in.
   var busy = false
@@ -46,7 +49,7 @@ struct ShutterKey: View {
   var body: some View {
     Button(action: action) {
       ZStack {
-        Color.clear.frame(width: 40, height: 40)
+        Color.clear.frame(width: Self.face, height: Self.face)
         if busy { ProgressView().controlSize(.small) }
       }
     }
@@ -58,14 +61,31 @@ struct ShutterKey: View {
         .scaleEffect(still ? 1.05 : 1.05 + 0.3 * (1 - flash)).allowsHitTesting(false)
     }
     .disabled(!enabled)
-    .keyboardShortcut(.space, modifiers: [])
-    .help("拍摄（空格）")
+    // Return takes the picture: answered on the stage (`CameraKeyCatcher`), not while a field
+    // takes typing.
+    .help("拍摄（回车）")
     .accessibilityLabel("拍摄")
     .accessibilityValue(busy ? "照片传输中" : enabled ? "就绪" : "未连接")
     .onChange(of: shots) {
       flash = 1
       withAnimation(.easeOut(duration: 0.5)) { flash = 0 }
     }
+  }
+}
+
+/// Autofocus, beside the shutter release and as large, as on a camera's back: a round key of Liquid
+/// Glass (a bordered one built with an earlier SDK) with AF on it.
+struct AFKey: View {
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      Text("AF").font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize()
+        .frame(width: ShutterKey.face, height: ShutterKey.face)
+    }
+    .glassAction()
+    .buttonBorderShape(.circle)
+    .controlSize(.large)
+    .accessibilityLabel("自动对焦")
   }
 }
 

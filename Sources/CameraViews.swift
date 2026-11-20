@@ -77,7 +77,20 @@ struct CameraStage: View {
           }.onHeightChange { bottomBar = $0 }
         }.animation(.spring(response: 0.35, dampingFraction: 0.8), value: m.captureToast)
       }
+    }.background(CameraKeyCatcher { press($0) })
+  }
+  /// Space and Return pressed on the live view (`CameraKeys`): AF and the shutter, when their keys
+  /// would take a press.
+  func press(_ key: CameraKeys.Press) -> Bool {
+    switch key {
+    case .focus:
+      guard camera.connected || camera.phase == .missing else { return false }
+      camera.autofocus()
+    case .shoot:
+      guard camera.connected && !camera.awaitingPicture else { return false }
+      camera.shoot()
     }
+    return true
   }
   /// The stage's corner radius where it floats between the panels; what lies in its corners is
   /// concentric with it.
@@ -177,22 +190,16 @@ struct CameraStage: View {
     let k = min((box.width - 24) / max(1, size.width), (box.height - 24) / max(1, size.height))
     return CGSize(width: size.width * k, height: size.height * k)
   }
-  /// Focusing on one row, pixel shift on the next, and the shutter release beside both. With
-  /// SwiftUI's glass each group is a drop of its own, AF a drop that gives under the finger, the
-  /// pixel-shift files counted in beads of glass, and each note of a picture filed rising out of
-  /// the shutter as a drop pinches off.
+  /// Focusing on one row, pixel shift on the next, and beside both AF and the shutter release, two
+  /// round keys of one size, as on a camera's back. With SwiftUI's glass each group is a drop of its
+  /// own, the pixel-shift files counted in beads of glass, and each note of a picture filed rising
+  /// out of the shutter as a drop pinches off.
   var controls: some View {
     let liquid = Liquid.available
     return HStack(spacing: 16) {
       VStack(spacing: 8) {
         HStack(spacing: 10) {
-          Button {
-            camera.autofocus()
-          } label: {
-            Label("AF", systemImage: "scope").lineLimit(1).fixedSize()
-          }.glassAction().liquidName("af", in: glass)
-            .help("在对焦框处自动对焦一次并锁住焦点：相机能切手动对焦就切过去；不能（镜头开关在 AF）就在 DMF 里半按按住。锁住时可以步进微调，快门不会再对焦；拍完一张会松开")
-          // The lock as a drop of amber glass parting from AF, and running back into it let go.
+          // The lock as a drop of amber glass, flowing in as AF locks and away let go.
           if camera.focusLocked {
             let lock = Label("已锁焦", systemImage: "lock.fill").font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
               .accessibilityLabel("焦点已锁住")
@@ -246,8 +253,10 @@ struct CameraStage: View {
           Spacer()
         }
       }
+      AFKey { camera.autofocus() }.liquidName("af", in: glass)
+        .help("自动对焦（空格）：在对焦框处自动对焦一次并锁住焦点：相机能切手动对焦就切过去；不能（镜头开关在 AF）就在 DMF 里半按按住。锁住时可以步进微调，快门不会再对焦；拍完一张会松开")
       ShutterKey(enabled: camera.connected && !camera.awaitingPicture, busy: camera.awaitingPicture, shots: camera.shots) { camera.shoot() }
-        .help(camera.awaitingPicture ? "上一张还在写入和传输，到了再拍" : "拍摄（空格）：只拍不对焦，对焦请按 AF")
+        .help(camera.awaitingPicture ? "上一张还在写入和传输，到了再拍" : "拍摄（回车）：只拍不对焦，对焦请按 AF（空格）")
         .overlay(alignment: .topTrailing) {
           if liquid, let toast = m.captureToast {
             DropToast(text: toast).id(toast).transition(.scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
@@ -731,5 +740,60 @@ struct CameraStepper: View {
     .padding(.horizontal, 2)
     .background(Capsule().fill(Color.primary.opacity(0.07)))
     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+  }
+}
+
+/// The live view's two keys, as AF-ON and the shutter release sit side by side on a camera's back:
+/// space focuses (and locks the focus, as AF does), Return takes the picture. Plain keys only, and
+/// not while a field takes typing (a roll's name or notes), where a space or a new line is the
+/// text's.
+enum CameraKeys {
+  enum Press: Equatable { case focus, shoot }
+  static func press(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, typing: Bool) -> Press? {
+    guard !typing, modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return nil }
+    switch keyCode {
+    case 49: return .focus  // space
+    case 36, 76: return .shoot  // return, and the keypad's enter
+    default: return nil
+    }
+  }
+}
+
+/// Answers `CameraKeys` in the window it is in while it is shown: the window's key presses, ahead
+/// of its controls, so a space does not also press whatever control has the keyboard focus. Held
+/// keys go once. `press` says whether it was taken (a key that would not take a press now, the
+/// camera not connected, say, goes on as usual).
+struct CameraKeyCatcher: NSViewRepresentable {
+  let press: (CameraKeys.Press) -> Bool
+  func makeNSView(context: Context) -> Catcher { Catcher() }
+  func updateNSView(_ view: Catcher, context: Context) { view.press = press }
+  final class Catcher: NSView {
+    var press: ((CameraKeys.Press) -> Bool)?
+    private var monitor: Any?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      stop()
+      guard window != nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        self?.handle(event) ?? event
+      }
+    }
+    /// A key press in the window: nil when taken, the event to go on with otherwise.
+    func handle(_ event: NSEvent) -> NSEvent? {
+      // Typing: a field's editor has the keys (or the field itself, about to hand them to it).
+      let responder = window?.firstResponder
+      let typing = responder is NSText || (responder as? NSTextField)?.isEditable == true
+      guard let window, event.windowNumber == window.windowNumber, window.attachedSheet == nil,
+        let key = CameraKeys.press(keyCode: event.keyCode, modifiers: event.modifierFlags, typing: typing)
+      else { return event }
+      if event.isARepeat { return nil }
+      return press?(key) == true ? nil : event
+    }
+    private func stop() {
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+    }
+    deinit { stop() }
   }
 }

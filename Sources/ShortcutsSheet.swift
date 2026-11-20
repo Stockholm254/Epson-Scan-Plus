@@ -28,7 +28,8 @@ enum Shortcuts {
       Key(keys: "⇧⌘P", does: "整幅预览"),
       Key(keys: "⇧⌘S", does: "扫描当前画面"),
       Key(keys: "⌘.", does: "取消扫描"),
-      Key(keys: "空格", does: "拍摄（① 翻拍的取景）"),
+      Key(keys: "空格", does: "AF：自动对焦并锁焦（① 翻拍的取景）"),
+      Key(keys: "回车", does: "拍摄（① 翻拍的取景）"),
     ]),
     Group(title: "看画面", keys: [
       Key(keys: "⌘1", does: "单张 / 接触表"),
