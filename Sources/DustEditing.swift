@@ -41,7 +41,7 @@ extension AppModel {
     guard dustSearch == nil else { return }
     let wanted = frames.filter { ids.contains($0.id) && dustApplies($0) }
     guard !wanted.isEmpty else {
-      status = "这张不能除尘：只用于 16 位的负片和反转片（扫描、翻拍）"
+      status = "这张不能除尘：只用于负片和反转片的 16 位扫描和相机 RAW 翻拍，8 位的 JPEG、PNG 读不出密度"
       return
     }
     dustSearch = "找灰尘…"
@@ -90,7 +90,7 @@ extension AppModel {
   /// as found around the click, or a small round spot where nothing stands out.
   func markDust(at point: CGPoint) {
     guard let i = selectedIndex, dustApplies(frames[i]) else {
-      status = "这张不能除尘：只用于 16 位的负片和反转片（扫描、翻拍）"
+      status = "这张不能除尘：只用于负片和反转片的 16 位扫描和相机 RAW 翻拍，8 位的 JPEG、PNG 读不出密度"
       return
     }
     let frame = frames[i], crop = frame.rect

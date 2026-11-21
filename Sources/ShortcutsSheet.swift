@@ -41,6 +41,7 @@ enum Shortcuts {
       Key(keys: "⌘ 滚动 · 捏合", does: "缩放单张"),
       Key(keys: "Esc", does: "回到选择，缩放回适合"),
       Key(keys: "J", does: "显示溢出：纯白画成红、纯黑画成蓝"),
+      Key(keys: "I", does: "光标处数值：单张里在光标旁显示红绿蓝三个通道的数值"),
       Key(keys: "\\", does: "调色前 / 后（③ 调色的单张）"),
     ]),
     Group(title: "画面上的工具", keys: [

@@ -160,6 +160,8 @@ final class Preferences: ObservableObject {
   /// The loupe on the picture, and which one. Put away until its key is pressed; a new key, since
   /// the loupe that lay beside the film by default now lies on it.
   @Published var showLoupe: Bool { didSet { defaults?.set(showLoupe, forKey: "loupeShown") } }
+  /// The values under the pointer written beside it on the single frame (画面 › 光标处数值, I).
+  @Published var pointerReadout: Bool { didSet { defaults?.set(pointerReadout, forKey: "pointerReadout") } }
   /// The frame's dust ringed on ②'s single view: the toolbar's 除尘标出 and the 除尘 section's
   /// 标出 are this one switch, kept from launch to launch.
   @Published var showDustMarks: Bool { didSet { defaults?.set(showDustMarks, forKey: "dustMarksShown") } }
@@ -271,6 +273,7 @@ final class Preferences: ObservableObject {
     let dpi = defaults?.integer(forKey: "previewDPI") ?? 0
     previewDPI = Self.previewResolutions.contains(dpi) ? dpi : 600
     showLoupe = defaults?.object(forKey: "loupeShown") as? Bool ?? false
+    pointerReadout = defaults?.object(forKey: "pointerReadout") as? Bool ?? true
     showDustMarks = defaults?.object(forKey: "dustMarksShown") as? Bool ?? true
     curvePick = defaults?.string(forKey: "curvePick").flatMap(CurvePick.init(rawValue:)) ?? .point
     balanceRawView = defaults?.object(forKey: "balanceRawView") as? Bool ?? true

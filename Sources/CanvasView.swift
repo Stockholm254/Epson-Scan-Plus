@@ -91,6 +91,9 @@ final class FilmCanvasView: NSView {
   let loupe = LoupeView()
   /// Passes over the frame being scanned.
   let scanHead = ScanHeadView()
+  /// The values under the pointer, beside it (`updatePointerLabel`), and the film they are read from.
+  let pointerLabel = PointerLabel()
+  let pointerReader = PointerReader()
   override init(frame: NSRect) {
     super.init(frame: frame)
     setUp()
@@ -123,11 +126,14 @@ final class FilmCanvasView: NSView {
     scanHead.canvas = self
     scanHead.isHidden = true
     addSubview(scanHead, positioned: .below, relativeTo: loupe)
+    pointerLabel.isHidden = true
+    addSubview(pointerLabel)
     // Placed by their frames, out of Auto Layout: a frame of theirs changed, the window was laid
     // out again for the constraints it stood for, 27 ms for each step of a zoom with the loupe out.
     loupe.translatesAutoresizingMaskIntoConstraints = false
     scanHead.translatesAutoresizingMaskIntoConstraints = false
     overlay.translatesAutoresizingMaskIntoConstraints = false
+    pointerLabel.translatesAutoresizingMaskIntoConstraints = false
   }
   /// Whatever the canvas redraws, what lies over its picture is drawn again with it.
   override var needsDisplay: Bool {
@@ -209,6 +215,7 @@ final class FilmCanvasView: NSView {
     updateScanHead()
     settleOpening()
     pictureUnderPointer()
+    updatePointerLabel()
   }
   var lastViewportRevision = -1
   var lastFocusRevision = -1
@@ -1655,6 +1662,7 @@ final class FilmCanvasView: NSView {
     hover = convert(event.locationInWindow, from: nil)
     updateCropCursor(at: hover)
     readPointer()
+    updatePointerLabel()
     // 修复's brush follows the pointer.
     if model?.tool == .heal, model?.singleView == true { overlay.needsDisplay = true }
   }
@@ -1662,12 +1670,14 @@ final class FilmCanvasView: NSView {
     hover = nil
     updateCropCursor(at: nil)
     readPointer()
+    updatePointerLabel()
   }
   /// The picture moved under a pointer that stayed (zoomed, scrolled): what lies under it is read.
   private func pointerMoved(_ event: NSEvent) {
     guard hover != nil else { return }
     hover = convert(event.locationInWindow, from: nil)
     readPointer()
+    updatePointerLabel()
   }
 
   // MARK: The pointer on the curves
@@ -1744,14 +1754,15 @@ final class FilmCanvasView: NSView {
   /// A picture's colour about a point (normalised, top left at 0) as it shows, in its own encoding,
   /// which is the curves' axis: a few of its pixels each way averaged, so grain does not make the
   /// reading flicker.
-  static func colour(in image: CGImage, at point: CGPoint, radius: Int = 2) -> RGB? {
+  /// In `space` when given, else the picture's own.
+  static func colour(in image: CGImage, at point: CGPoint, radius: Int = 2, space wanted: CGColorSpace? = nil) -> RGB? {
     let x = min(image.width - 1, max(0, Int(point.x * CGFloat(image.width))))
     let y = min(image.height - 1, max(0, Int(point.y * CGFloat(image.height))))
     let rect = CGRect(x: x - radius, y: y - radius, width: 2 * radius + 1, height: 2 * radius + 1)
       .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
     guard !rect.isNull, rect.width >= 1, rect.height >= 1, let part = image.cropping(to: rect) else { return nil }
     let w = Int(rect.width), h = Int(rect.height)
-    let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? ImagePipeline.shared.outputSpace
+    let space = wanted ?? image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? ImagePipeline.shared.outputSpace
     var px = [UInt8](repeating: 0, count: w * h * 4)
     let drawn = px.withUnsafeMutableBytes { raw -> Bool in
       guard let ctx = CGContext(
@@ -2536,6 +2547,8 @@ final class FilmCanvasView: NSView {
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
     endZoomGlide()
+    // Out of the way while the picture is worked on.
+    pointerLabel.isHidden = true
     guard let model, model.displayed != nil, !model.rendering else { return }
     let p = convert(event.locationInWindow, from: nil)
     // ③'s crop turns the picture from a press outside it too.
@@ -2779,6 +2792,7 @@ final class FilmCanvasView: NSView {
   }
   override func mouseUp(with event: NSEvent) {
     defer {
+      DispatchQueue.main.async { [weak self] in self?.updatePointerLabel() }
       curveTarget = nil
       releaseLens()
       dragStart = nil
@@ -3030,6 +3044,13 @@ final class FilmCanvasView: NSView {
       case "6", "7", "8", "9": model?.setLabel(FrameLabel(rawValue: Int(key)! - 6))
       default: model?.setRating(Int(key)!)
       }
+    } else if event.modifierFlags.intersection([.command, .control, .option]).isEmpty, model?.singleView == true,
+      event.charactersIgnoringModifiers?.lowercased() == "i", let model
+    {
+      // I: the values under the pointer, beside it, or not.
+      model.preferences.pointerReadout.toggle()
+      model.status = model.preferences.pointerReadout ? "光标处数值：打开（I 关掉）" : "光标处数值：关掉（I 打开）"
+      updatePointerLabel()
     } else if event.modifierFlags.intersection([.command, .control, .option]).isEmpty, model?.singleView == true,
       event.charactersIgnoringModifiers?.lowercased() == "j"
     {

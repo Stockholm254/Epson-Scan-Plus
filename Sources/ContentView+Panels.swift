@@ -769,6 +769,12 @@ extension ContentView {
           FocusCheck(m: m, camera: m.camera)
           Divider()
         }
+        // The frame shown alone, as it was exposed: its film's readings, as the bar under it judges them.
+        if m.singleView, let f = m.selected, m.shownFrameID == f.id, let e = m.exposureReading, let h = e.histogram {
+          sectionTitle("曝光", symbol: "chart.bar.xaxis")
+          LastHistogram(histogram: h, title: "第 \(f.name) 张 · " + e.short, bare: e.bare)
+          Divider()
+        }
         // The picture selected, as taken: its file's EXIF, as the single view's ⓘ has it.
         if let f = m.selected {
           PhotoInfoSection(frame: f)

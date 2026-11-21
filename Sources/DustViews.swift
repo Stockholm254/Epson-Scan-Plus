@@ -11,7 +11,7 @@ struct DustSection: View {
 
     「点选」：在单张上点一处没找到的灰尘去掉它，边缘软的大团整团去掉；点在两种胶片的交界上（比如雕塑和天空之间）时不补。点标出的圆圈，去掉的改成留下，留下的改成去掉，手动标的撤掉。实线圆圈是去掉的，虚线是留下的。灵敏度「高」找得多，也更容易认错。
 
-    只用于 16 位的负片和反转片（本程序的扫描和翻拍）。反转片上画面里本来就小而暗、颜色不鲜艳的东西（远处的鸟、窗户）可能被当成灰尘，看一下标出的圆圈，点一下就留下。找灰尘按全分辨率，一张翻拍约几秒。
+    只用于负片和反转片的 16 位扫描和相机 RAW 翻拍：14 位的 RAW 读进来就存成 16 位的线性读数，一样能用；8 位的 JPEG、PNG 读不出密度，不能用。反转片上画面里本来就小而暗、颜色不鲜艳的东西（远处的鸟、窗户）可能被当成灰尘，看一下标出的圆圈，点一下就留下。找灰尘按全分辨率，一张翻拍约几秒。
     """
   private var level: DustSensitivity { DustSensitivity(rawValue: sensitivity) ?? .medium }
   var body: some View {
@@ -59,7 +59,7 @@ struct DustSection: View {
             Text(summary(dust)).font(.system(size: 11)).foregroundStyle(.secondary)
           }
         } else {
-          Text("只用于 16 位的负片和反转片：本程序的扫描和翻拍。").font(.system(size: 11)).foregroundStyle(.secondary)
+          Text("只用于负片和反转片的 16 位扫描和相机 RAW 翻拍（14 位的 RAW 也行）；8 位的 JPEG、PNG 不行。").font(.system(size: 11)).foregroundStyle(.secondary)
         }
       }
     }

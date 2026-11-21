@@ -22,6 +22,9 @@ struct ExposureReading: Equatable {
   var headroom: Double
   /// The share of the picture that is bare light.
   var bare: Double
+  /// The film's readings, channel by channel, from black to the top of the range, as the verdict
+  /// judged them: bare light left out, a channel at or past `top` counted at the top.
+  var histogram: Histogram? = nil
 
   /// A channel this close to the top is taken as at it.
   static let top = 0.98
@@ -162,6 +165,8 @@ extension ImagePipeline {
     var peaks = [Double]()
     peaks.reserveCapacity(s.width * s.height)
     var bare = 0, atTop = 0
+    let steps = 1024
+    var fine = [[Int]](repeating: [Int](repeating: 0, count: steps), count: 3)
     for y in 0..<s.height {
       for x in 0..<s.width {
         let p = s.pixel(x, y).values
@@ -172,6 +177,9 @@ extension ImagePipeline {
         let peak = p.max()!
         if peak >= ExposureReading.top { atTop += 1 }
         peaks.append(peak)
+        for c in 0..<3 {
+          fine[c][p[c] >= ExposureReading.top ? steps - 1 : min(steps - 2, max(0, Int(p[c] * Double(steps))))] += 1
+        }
       }
     }
     let all = s.width * s.height
@@ -181,7 +189,8 @@ extension ImagePipeline {
     let headroom = max(0, log2(ExposureReading.top / brightest))
     let verdict: ExposureReading.Verdict =
       clipped > ExposureReading.tooMuchAtTop ? .over : brightest < ExposureReading.tooDark ? .under : .good
-    return ExposureReading(verdict: verdict, brightest: brightest, clipped: clipped, headroom: headroom, bare: Double(bare) / Double(all))
+    return ExposureReading(verdict: verdict, brightest: brightest, clipped: clipped, headroom: headroom, bare: Double(bare) / Double(all),
+      histogram: Histogram(fine: fine, bins: 128, linear: true))
   }
 
   /// `image` as it came, for module ①: its readings in a linear response, light for light, encoded

@@ -469,6 +469,11 @@ struct FocusCheck: View {
 /// came and how much of it was clipped, in numbers, for setting the exposure by.
 struct LastHistogram: View {
   let histogram: Histogram
+  /// Over it; by default which picture it is, the camera's last.
+  var title: String? = nil
+  /// For a frame's film (`ExposureReading.histogram`): the share of the picture that was bare light,
+  /// left out as the exposure verdict leaves it out. Nil for a whole file's.
+  var bare: Double? = nil
   /// A slide's copy, from its histogram (a RAW's from the sensor): which channels clipped and by how
   /// much to bring the exposure down so the brightest, the sprocket holes' light, sits near 90%; the
   /// clipped channels' light worked out from the brightest unclipped one through the light's colour
@@ -504,14 +509,17 @@ struct LastHistogram: View {
   var body: some View {
     let h = histogram
     return VStack(alignment: .leading, spacing: 6) {
-      Text(h.linear ? "上一张 RAW · 传感器原始值" : "上一张 · 相机渲染的画面").font(.system(size: 11, weight: .medium))
+      Text(title ?? (h.linear ? "上一张 RAW · 传感器原始值" : "上一张 · 相机渲染的画面")).font(.system(size: 11, weight: .medium))
       HistogramView(histogram: h).frame(maxWidth: .infinity).frame(height: 64)
       Text(String(format: "亮端  R %3.0f%%  G %3.0f%%  B %3.0f%%", h.top.r * 100, h.top.g * 100, h.top.b * 100)
         + (h.linear ? "\n距满  R \(ev(h.top.r)) G \(ev(h.top.g)) B \(ev(h.top.b)) EV" : "")
-        + String(format: "\n过曝  R %.2f%% G %.2f%% B %.2f%%", h.clipped.r * 100, h.clipped.g * 100, h.clipped.b * 100))
+        + String(format: "\n过曝  R %.2f%% G %.2f%% B %.2f%%", h.clipped.r * 100, h.clipped.g * 100, h.clipped.b * 100)
+        + (bare.map { $0 > 0.001 ? String(format: "\n裸光  %.1f%% 不计", $0 * 100) : "" } ?? ""))
         .fixedSize().readout(10)
     }
-    .help(h.linear
+    .help(bare != nil
+      ? "这一张胶片的读数，和曝光指示看的一样：横轴从黑到满量程，按比例，左右等距就是光量等比例；竖线是 1/4、1/2、3/4。不加白平衡，所以翻拍的绿通道最高。三个通道都到顶的裸光（灯箱、空片框）不算在内。亮端是每个通道最亮的 0.5% 从哪里开始，距满是它离满量程还差几档，过曝是到顶（满量程的 98% 以上）的比例，应为 0。"
+      : h.linear
       ? "横轴是传感器读数，按比例从黑到满量程，左右等距就是光量等比例；竖线是 1/4、1/2、3/4。亮端是每个通道最亮的 0.5% 从哪里开始；距满是它离满量程还差几档。过曝是到顶的感光点的比例，应为 0。"
       : "这张不是无压缩 ARW，只能看相机渲染出来的画面，按它的曲线编码，不等于传感器读数。")
   }
