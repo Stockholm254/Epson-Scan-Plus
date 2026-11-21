@@ -1772,30 +1772,60 @@ final class ImagePipeline {
       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
   }
   /// `ci` into a wider colour space, unclipped until there: a band at a time rendered as extended
-  /// sRGB floats and drawn into the picture in `space`, rather than the whole frame in floats
-  /// first (a gigabyte for 61 megapixels) and then converted.
+  /// sRGB floats and drawn into the picture in `space` by ColorSync, rather than the whole frame in
+  /// floats first (a gigabyte for 61 megapixels) and then converted. The drawing converts on one
+  /// core and was most of an export's time (1.5 of 4 s for 46 megapixels in P3), so the bands are
+  /// rendered and drawn on `wideWorkers` cores at once, each into its own rows of the picture: the
+  /// same conversion, pixel for pixel, as one drawing of the whole.
   func wideImage(_ ci: CIImage, to space: CGColorSpace, bitsPerComponent: Int) -> CGImage? {
     let extent = ci.extent.integral
     let w = Int(extent.width), h = Int(extent.height)
-    guard w > 0, h > 0,
-      let target = CGContext(data: nil, width: w, height: h, bitsPerComponent: bitsPerComponent, bytesPerRow: 0,
-        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+    let sixteen = bitsPerComponent == 16
+    let rowBytes = w * (sixteen ? 8 : 4)
+    let info = CGImageAlphaInfo.noneSkipLast.rawValue | (sixteen ? CGBitmapInfo.byteOrder16Little.rawValue : 0)
+    guard w > 0, h > 0, bitsPerComponent == 8 || sixteen, let data = NSMutableData(length: rowBytes * h),
       let extended = CGColorSpace(name: CGColorSpace.extendedSRGB)
     else { return nil }
-    target.interpolationQuality = .none
-    var top = 0
-    while top < h {
-      let rows = min(Self.renderBand, h - top)
-      let bounds = CGRect(x: extent.minX, y: extent.maxY - CGFloat(top + rows), width: extent.width, height: CGFloat(rows))
-      autoreleasepool {
-        if let band = context.createCGImage(ci, from: bounds, format: .RGBAf, colorSpace: extended) {
-          // The context's y runs up: this band's rows from the top are its own from the bottom.
-          target.draw(band, in: CGRect(x: 0, y: h - top - rows, width: w, height: rows))
+    let base = data.mutableBytes
+    // Smaller bands than a plain render's, so the floats of all those under way at once come to
+    // about one of those.
+    let band = Self.wideBand, bands = (h + band - 1) / band
+    let workers = min(Self.wideWorkers, bands)
+    let missed = BandMisses()
+    DispatchQueue.concurrentPerform(iterations: workers) { worker in
+      var b = worker
+      while b < bands {
+        let top = b * band, rows = min(band, h - top)
+        let bounds = CGRect(x: extent.minX, y: extent.maxY - CGFloat(top + rows), width: extent.width, height: CGFloat(rows))
+        autoreleasepool {
+          guard let floats = context.createCGImage(ci, from: bounds, format: .RGBAf, colorSpace: extended),
+            let rowsContext = CGContext(
+              data: base.advanced(by: top * rowBytes), width: w, height: rows, bitsPerComponent: bitsPerComponent,
+              bytesPerRow: rowBytes, space: space, bitmapInfo: info)
+          else { missed.add(); return }
+          rowsContext.interpolationQuality = .none
+          // A bitmap's first row is its top: this band's rows are the picture's from `top` down.
+          rowsContext.draw(floats, in: CGRect(x: 0, y: 0, width: w, height: rows))
         }
+        b += workers
       }
-      top += rows
     }
-    return target.makeImage()
+    guard missed.count == 0, let provider = CGDataProvider(data: data) else { return nil }
+    return CGImage(
+      width: w, height: h, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerComponent * 4, bytesPerRow: rowBytes,
+      space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider, decode: nil, shouldInterpolate: false,
+      intent: .defaultIntent)
+  }
+  /// The rows of each band of a wide export, and how many bands are converted at once: on an M4's
+  /// ten cores, 46 megapixels took 1.10 s on one, 0.43 on four, 0.36 on six and 0.33 on eight.
+  static let wideBand = 256
+  static let wideWorkers = max(1, min(6, ProcessInfo.processInfo.activeProcessorCount - 2))
+  /// Bands of a wide export that could not be made, counted from the cores making them.
+  private final class BandMisses {
+    private let lock = NSLock()
+    private var n = 0
+    func add() { lock.withLock { n += 1 } }
+    var count: Int { lock.withLock { n } }
   }
   /// `image` without its alpha channel, the values unchanged. Rendered images are opaque, so the
   /// channel only made TIFF and PNG files a third larger, and some apps took them as transparent.

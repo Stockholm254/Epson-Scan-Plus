@@ -3385,10 +3385,13 @@ final class AppModel: ObservableObject {
     (kept.base, kept.rollBase, kept.analysisRegion) = (a.base, a.rollBase, a.analysisRegion)
     (kept.rotation, kept.flipHorizontal, kept.angle) = (a.rotation, a.flipHorizontal, a.angle)
     f.adjustments = kept
+    // Its dust and repairs hashed, as the analysis key has them (`spotsKey`).
+    let spots = spotsKey(f.dust, f.heals)
+    (f.dust, f.heals) = (nil, nil)
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     // Unencodable, it matches nothing.
-    let frameKey = (try? encoder.encode(f)).map { String(decoding: $0, as: UTF8.self) } ?? UUID().uuidString
+    let frameKey = (try? encoder.encode(f)).map { String(decoding: $0, as: UTF8.self) + spots } ?? UUID().uuidString
     return [frameKey, flat, flare.map { "\($0.values)" } ?? "-", preview, "\(format)"].joined(separator: "|")
   }
   /// The selected frame has others in its roll to share a white balance or levels with: a scan's
@@ -4528,16 +4531,90 @@ final class AppModel: ObservableObject {
       (s.rotation, s.flipHorizontal, s.angle, s.composition) = (0, nil, nil, nil)
       f.adjustments = s
     }
+    // Its dust and its repairs by a hash of all they hold, not written out: a copy's hundred or so
+    // dust spots and its repairs' patches were most of the key, written out on the main thread for
+    // every frame switch, slider step and strip picture (`spotsKey`).
+    let spots = Self.spotsKey(f.dust, f.heals)
+    (f.dust, f.heals) = (nil, nil)
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     // Unencodable, it matches nothing.
-    let frameKey = (try? encoder.encode(f)).map { String(decoding: $0, as: UTF8.self) } ?? UUID().uuidString
-    let profileKey = (try? encoder.encode(conversionProfile)).map { String(decoding: $0, as: UTF8.self) } ?? UUID().uuidString
+    let frameKey = (try? encoder.encode(f)).map { String(decoding: $0, as: UTF8.self) + spots } ?? UUID().uuidString
+    let profileKey = writtenProfile(conversionProfile, encoder)
     let flare = flareOffset(frame).map { "\($0.values)" } ?? "-"
     // The preview the frame lies on, and its copy as read: of a roll of several, its own.
     let k = previewIndex(of: frame)
     let copy = (k == activePreview ? overview : previewCopies[k]).map { "\(ObjectIdentifier($0).hashValue)" } ?? "-"
     return [frameKey, flat, profileKey, flare, previewURL(of: frame)?.path ?? "-", copy].joined(separator: "|")
+  }
+  /// The preset as the analysis key writes it, written once for each preset in place of each time:
+  /// the same for every frame of the roll until the preset, its calibration or its slopes change.
+  private func writtenProfile(_ p: FilmProfile, _ encoder: JSONEncoder) -> String {
+    if let kept = profileWrittenLock.withLock({ profileWritten }), kept.profile == p { return kept.text }
+    // Unencodable, it matches nothing.
+    guard let data = try? encoder.encode(p) else { return UUID().uuidString }
+    let text = String(decoding: data, as: UTF8.self)
+    profileWrittenLock.withLock { profileWritten = (p, text) }
+    return text
+  }
+  private let profileWrittenLock = NSLock()
+  private var profileWritten: (profile: FilmProfile, text: String)?
+  /// A frame's dust and repairs in the analysis key: every field of each, hashed (FNV-1a, 64 bits),
+  /// so the key changes whenever writing them out would have changed it.
+  static func spotsKey(_ dust: DustState?, _ heals: [HealSpot]?) -> String {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    func bits(_ v: UInt64) {
+      hash ^= v
+      hash = hash &* 0x0000_0100_0000_01b3
+    }
+    func number(_ d: Double) { bits(d.bitPattern) }
+    func whole(_ i: Int) { bits(UInt64(bitPattern: Int64(i))) }
+    func text(_ s: String) {
+      for byte in s.utf8 { bits(UInt64(byte)) }
+      bits(0xff)
+    }
+    func flag(_ b: Bool?) { bits(b == nil ? 2 : b! ? 1 : 0) }
+    if let dust {
+      flag(dust.on)
+      text(dust.sensitivity?.rawValue ?? "-")
+      whole(dust.spots.count)
+      for s in dust.spots {
+        text(s.id.uuidString)
+        for v in [s.box.x, s.box.y, s.box.width, s.box.height] { number(v) }
+        whole(s.columns)
+        whole(s.rows)
+        text(s.bits)
+        flag(s.kept)
+        flag(s.marked)
+      }
+    } else {
+      bits(4)
+    }
+    if let heals {
+      whole(heals.count)
+      for s in heals {
+        text(s.id.uuidString)
+        text(s.mode.rawValue)
+        whole(s.path.count)
+        for p in s.path { number(Double(p.x)); number(Double(p.y)) }
+        for v in [s.radius, s.feather, s.opacity, Double(s.shift.x), Double(s.shift.y)] { number(v) }
+        if let f = s.field {
+          for v in [f.scaleX, f.scaleY, f.left, f.top] { number(v) }
+          whole(f.width)
+          whole(f.height)
+          bits(f.key)
+          whole(f.offsets.count)
+        } else {
+          bits(5)
+        }
+        whole(s.seed ?? Int.min)
+        text(s.copiedFrom?.uuidString ?? "-")
+        if let r = s.sampleArea { for v in [r.minX, r.minY, r.width, r.height] { number(Double(v)) } } else { bits(3) }
+      }
+    } else {
+      bits(6)
+    }
+    return "|spots:" + String(hash, radix: 16)
   }
   private var singleWaiting: Bool {
     wantedLock.lock()

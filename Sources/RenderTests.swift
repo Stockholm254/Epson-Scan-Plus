@@ -204,6 +204,23 @@ enum RenderTests {
       && model.analysisKey(vivid, loose: true) == model.analysisKey(plain, loose: true)
       && model.analysisKey(looked, everything: true) != model.analysisKey(plain, everything: true),
       "texture, clarity, dehaze, the mixer and grading leave the analysis as it was; vibrance and saturation analyse again, the loose key aside")
+    // The frame's dust and repairs are in the key by a hash of all they hold (`spotsKey`), not
+    // written out: any change to them still changes it, the same ones give the same key.
+    var dusty = plain
+    dusty.dust = DustState(on: true, spots: [DustSpot(box: NormalRect(x: 0.4, y: 0.4, width: 0.01, height: 0.01), columns: 2, rows: 2, mask: [true, true, true, true])])
+    var keptDust = dusty
+    keptDust.dust?.spots[0].kept = true
+    var otherMask = dusty
+    otherMask.dust?.spots[0] = DustSpot(box: NormalRect(x: 0.4, y: 0.4, width: 0.01, height: 0.01), columns: 2, rows: 2, mask: [true, true, true, false])
+    otherMask.dust?.spots[0].id = dusty.dust!.spots[0].id
+    var healed = plain
+    healed.heals = [HealSpot(mode: .heal, path: [CGPoint(x: 0.5, y: 0.5)], radius: 0.01, feather: 0.3, shift: CGPoint(x: 0.03, y: 0))]
+    var widerHeal = healed
+    widerHeal.heals?[0].radius = 0.012
+    let keys = [plain, dusty, keptDust, otherMask, healed, widerHeal].map { model.analysisKey($0, everything: true) }
+    try check(Set(keys).count == keys.count && model.analysisKey(dusty, everything: true) == keys[1]
+      && keys.allSatisfy { k in [dusty, otherMask].allSatisfy { !k.contains($0.dust!.spots[0].bits) } },
+      "a frame's dust and repairs change its analysis key whenever they change, by a hash rather than written out")
     // The saturation dragged: the analysis before stands in while it moves, and once it stops the
     // frame is analysed again, as its settings now are.
     var steps = 0

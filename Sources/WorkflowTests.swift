@@ -213,6 +213,45 @@ enum WorkflowTests {
     }
     try check(withAlpha.isEmpty && zip(try pixel(.sRGB, .png), reference).allSatisfy { abs($0 - $1) < 1.5 / 255 },
       "exports are RGB without an alpha channel, in every format and colour space, their colours unchanged" + (withAlpha.isEmpty ? "" : ": \(withAlpha)"))
+    // A wide export is converted a band at a time on several cores: pixel for pixel what one
+    // drawing of the whole made, colours beyond sRGB and the last short band too.
+    do {
+      let w = 61, h = ImagePipeline.wideBand * 3 + 37
+      let ramp = (CIFilter(name: "CILinearGradient", parameters: [
+        "inputPoint0": CIVector(x: 0, y: 0), "inputPoint1": CIVector(x: CGFloat(w), y: CGFloat(h)),
+        "inputColor0": CIColor(red: 1.3, green: -0.2, blue: 0.1), "inputColor1": CIColor(red: -0.1, green: 0.9, blue: 1.2),
+      ])?.outputImage ?? CIImage.empty()).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+      func oneDrawing(_ space: CGColorSpace, _ bits: Int) -> CGImage? {
+        guard let floats = pipe.context.createCGImage(ramp, from: ramp.extent, format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!),
+          let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: bits, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | (bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0))
+        else { return nil }
+        ctx.interpolationQuality = .none
+        ctx.draw(floats, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
+      }
+      /// Each pixel's three channels, whatever the row padding.
+      func channels(_ cg: CGImage?) -> [Int] {
+        guard let cg, let data = cg.dataProvider?.data as Data? else { return [] }
+        let bytes = cg.bitsPerComponent / 8
+        return data.withUnsafeBytes { raw in
+          (0..<cg.height).flatMap { y in
+            (0..<(cg.width * 3)).map { i -> Int in
+              let at = y * cg.bytesPerRow + ((i / 3) * 4 + i % 3) * bytes
+              return bytes == 2 ? Int(raw[at]) | Int(raw[at + 1]) << 8 : Int(raw[at])
+            }
+          }
+        }
+      }
+      var differing = [String]()
+      for (space, bits) in [(ExportColorSpace.displayP3, 16), (.proPhoto, 16), (.adobeRGB, 8)] {
+        let banded = channels(pipe.wideImage(ramp, to: space.space, bitsPerComponent: bits))
+        let whole = channels(oneDrawing(space.space, bits))
+        if banded.isEmpty || banded != whole { differing.append("\(space.title) \(bits)-bit") }
+      }
+      try check(differing.isEmpty, "a wide export converted in bands on several cores is pixel for pixel one drawing of the whole"
+        + (differing.isEmpty ? "" : ": not in \(differing)"))
+    }
     var compression = [ExportFormat: Int]()
     for format in [ExportFormat.tiff, .tiff8] {
       let url = root.appendingPathComponent("compressed-\(format.rawValue).tif")
