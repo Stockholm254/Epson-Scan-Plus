@@ -1,7 +1,8 @@
 import AppKit
 import CoreGraphics
 
-/// What lies under the pointer on the single frame, written beside it (画面 › 光标处数值, I). Over
+/// What lies under the pointer on the single frame, written at the canvas's lower left, in one place
+/// whatever the pointer does (画面 › 光标处数值, I). Over
 /// ①'s raw picture and ②'s negative it is the film as read, light for light: each channel a share
 /// of the top of the range, before any white balance shown on the screen, so a channel at the top
 /// is one past which nothing was measured. Over a positive it is the picture as shown, 0–255 in sRGB.
@@ -10,7 +11,7 @@ struct PointerReading: Equatable {
   var kind: Kind
   var values: RGB
 
-  /// Each channel as written beside the pointer, all the same width so the label keeps still.
+  /// Each channel as written, all the same width so the figures keep still.
   var parts: [String] {
     values.values.map { v in
       switch kind {
@@ -73,7 +74,7 @@ final class PointerReader {
   }
 }
 
-/// The pointer's reading, drawn beside it over everything on the canvas; it takes no clicks.
+/// The pointer's reading, drawn at the canvas's lower left over everything on it; it takes no clicks.
 final class PointerLabel: NSView {
   var reading: PointerReading? {
     didSet {
@@ -130,8 +131,12 @@ final class PointerLabel: NSView {
 }
 
 extension FilmCanvasView {
-  /// The reading beside the pointer: on the single frame shown, while nothing is pressed, cropped
-  /// or scanned; the positive as shown, else the film as read where a pick would read it.
+  /// Where the reading is written: the lower left of the room between the bars floating over the
+  /// canvas, in line with the bars' left edge, just above the bottom ones.
+  static let pointerLabelInset = CGSize(width: LightTable.glassInset + 6, height: 8)
+  /// The reading of the pointer: on the single frame shown, while nothing is cropped or scanned;
+  /// the positive as shown, else the film as read where a pick would read it. While a button is
+  /// held it keeps what it read, to be read again when it comes up.
   func updatePointerLabel() {
     func hide() {
       if !pointerLabel.isHidden { pointerLabel.isHidden = true }
@@ -141,9 +146,10 @@ extension FilmCanvasView {
       pointerReader.clear()
       return hide()
     }
-    guard model.preferences.pointerReadout, !model.composing, model.tool != .crop, model.scanner.previewSoFar == nil,
-      NSEvent.pressedMouseButtons == 0, let p = hover, imageRect.contains(p), bounds.contains(p),
-      let frame = model.selected, model.shownFrameID == frame.id
+    guard model.preferences.pointerReadout, !model.composing, model.tool != .crop, model.scanner.previewSoFar == nil
+    else { return hide() }
+    if NSEvent.pressedMouseButtons != 0 { return }
+    guard let p = hover, imageRect.contains(p), bounds.contains(p), let frame = model.selected, model.shownFrameID == frame.id
     else { return hide() }
     let reading: PointerReading?
     if model.showsOriginal || model.showsNegative || model.tool == .base {
@@ -157,11 +163,9 @@ extension FilmCanvasView {
     }
     guard let reading else { return hide() }
     pointerLabel.reading = reading
-    // Below and right of the pointer, as a tooltip; turned back from an edge it would cross.
-    let size = pointerLabel.size
-    var origin = CGPoint(x: p.x + 16, y: p.y + 20)
-    if origin.x + size.width > bounds.maxX - 4 { origin.x = p.x - 12 - size.width }
-    if origin.y + size.height > bounds.maxY - 4 { origin.y = p.y - 10 - size.height }
+    // In one place whatever the pointer does: the room's lower left (the canvas is flipped).
+    let size = pointerLabel.size, inset = Self.pointerLabelInset
+    let origin = CGPoint(x: bounds.minX + inset.width, y: max(bounds.minY + inset.height, openRect.maxY - inset.height - size.height))
     let frameNow = CGRect(origin: origin, size: size).integral
     if pointerLabel.frame != frameNow { pointerLabel.frame = frameNow }
     if pointerLabel.isHidden { pointerLabel.isHidden = false }

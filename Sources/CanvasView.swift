@@ -2547,8 +2547,6 @@ final class FilmCanvasView: NSView {
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
     endZoomGlide()
-    // Out of the way while the picture is worked on.
-    pointerLabel.isHidden = true
     guard let model, model.displayed != nil, !model.rendering else { return }
     let p = convert(event.locationInWindow, from: nil)
     // ③'s crop turns the picture from a press outside it too.

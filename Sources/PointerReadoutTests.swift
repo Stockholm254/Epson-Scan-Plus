@@ -2,7 +2,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// The values under the pointer written beside it (I), and ①'s histogram of the single frame's film.
+/// The values under the pointer written in one place at the canvas's lower left (I), and ①'s
+/// histogram of the single frame's film.
 enum PointerReadoutTests {
   static func run(folder: URL) throws {
     func check(_ value: Bool, _ label: String) throws {
@@ -92,11 +93,16 @@ enum PointerReadoutTests {
     }
     let raw = read(at: onBase)
     let label = canvas.pointerLabel.frame
-    let besidePointer = label.minX > onBase.x && label.minY > onBase.y && label.width > 100 && canvas.bounds.contains(label)
+    // Elsewhere on the picture the figures change, the place they are written in does not.
+    let elsewhere = CGPoint(x: rect.minX + rect.width * 0.8, y: rect.minY + rect.height * 0.7)
+    let there = read(at: elsewhere), labelThere = canvas.pointerLabel.frame
+    let inset = FilmCanvasView.pointerLabelInset
+    let fixed = there != nil && there != raw && labelThere == label && abs(label.minX - inset.width) < 1
+      && abs(label.maxY - (canvas.openRect.maxY - inset.height)) < 1 && label.width > 100 && canvas.bounds.contains(label)
     let rawRight = raw.map { r in r.kind == .linear && zip(r.values.values, base.values).allSatisfy { abs($0 - $1) < 0.005 } } == true
     let histogramShown = model.exposureReading?.histogram.map { abs($0.top.r - 0.5) < 0.01 } == true
-    try check(rawRight && besidePointer && histogramShown,
-      "over ①'s raw picture the pointer reads the film as read, beside it (\(raw?.line ?? "-")), and the frame's exposure histogram is there")
+    try check(rawRight && fixed && histogramShown,
+      "over ①'s raw picture the pointer reads the film as read (\(raw?.line ?? "-")), at the lower left wherever the pointer is (\(there?.line ?? "-") in the same place), and the frame's exposure histogram is there")
     let off = read(at: CGPoint(x: rect.minX - 10, y: rect.midY))
     model.preferences.pointerReadout = false
     let switchedOff = read(at: onBase)
