@@ -76,7 +76,8 @@ final class AppModel: ObservableObject {
     sheetAheadKey = key
     let tiles = zip(page, aspects).map { f, aspect -> (name: String, image: CGImage?, aspect: CGFloat) in (f.name, other[f.id], aspect) }
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      let sheet = Self.composeSheet(tiles, pages: pages)
+      // A global queue drains no pool of its own between blocks: Core Image's buffers go with it.
+      let sheet = autoreleasepool { Self.composeSheet(tiles, pages: pages) }
       DispatchQueue.main.async {
         guard let self, self.sheetAheadKey == key else { return }
         self.sheetAheadKey = nil
@@ -133,12 +134,43 @@ final class AppModel: ObservableObject {
         tableHistograms(of: picture)
       }
       if onSheetPage && !showsNegative { refresh() }
+      updateStripThumbnails()
       guard !thumbnails.isEmpty, !readOnly, let folder = sessionURL else { return }
       // Only the positives that changed, so a slider dragged over one frame writes that one.
       let changed = thumbnails.filter { $0.value !== oldValue[$0.key] && $0.value !== keptPositivesShown[$0.key] }
       let keep = Set(thumbnails.keys)
       guard !changed.isEmpty || keep != Set(oldValue.keys) else { return }
       Self.libraryWrites.async { RollLibrary.storePositives(changed, keeping: keep, folder: folder) }
+    }
+  }
+  /// The positives small, as the film strip and the output tab's sheet show them: 480 pixels, as
+  /// ①'s and ②'s strip pictures. Handed the 1600-pixel positives, SwiftUI had Core Animation copy
+  /// each one for its cell some 60 points tall, on the main thread as the window was updated, and
+  /// keep the copies: 4.5 MB a frame, twice for the two places, 140 to 180 MB on a 14-frame roll.
+  /// Made off the main thread as the positives change; a frame shows its last small copy meanwhile.
+  @Published private(set) var stripThumbnails = [UUID: CGImage]()
+  /// The positive each small copy is of (main thread).
+  private var stripMadeOf = [UUID: CGImage]()
+  static let stripDimension = 480
+  private static let stripQueue = DispatchQueue(label: "epscan.strip-thumbnails", qos: .userInitiated, autoreleaseFrequency: .workItem)
+  private func updateStripThumbnails() {
+    let gone = stripThumbnails.keys.filter { thumbnails[$0] == nil }
+    if !gone.isEmpty {
+      for id in gone { stripMadeOf[id] = nil }
+      stripThumbnails = stripThumbnails.filter { thumbnails[$0.key] != nil }
+    }
+    let wanted = thumbnails.filter { $0.value !== stripMadeOf[$0.key] }
+    guard !wanted.isEmpty else { return }
+    for (id, picture) in wanted { stripMadeOf[id] = picture }
+    Self.stripQueue.async { [weak self] in
+      let made = wanted.mapValues { ImagePipeline.shared.scaled($0, maxDimension: Self.stripDimension) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        // Only those still of the positive shown: a newer one has its own on the way.
+        let current = made.filter { id, _ in wanted[id].map { self.thumbnails[id] === $0 } ?? false }
+        guard !current.isEmpty else { return }
+        self.stripThumbnails.merge(current) { _, new in new }
+      }
     }
   }
   /// Only the single frame zooms: back on the light table the whole roll shows again.
@@ -465,10 +497,13 @@ final class AppModel: ObservableObject {
     defer { wantedLock.unlock() }
     return wantedRevision == token
   }
-  let renderQueue = DispatchQueue(label: "epscan.render", qos: .userInitiated)
+  /// The queues that render drain their autorelease pool after each block (`.workItem`): left to
+  /// drain when the queue fell idle, Core Image's buffers of a pass over the roll, a frame a block,
+  /// stayed until the pass ended, and a 46-frame copy roll opened went from 0.3 to 7.2 GB (4.3 now).
+  let renderQueue = DispatchQueue(label: "epscan.render", qos: .userInitiated, autoreleaseFrequency: .workItem)
   /// Exports, one frame after another, beside the previews: on the render queue a roll's export
   /// held every preview back until it was done, about 1.4 s a 61-megapixel frame.
-  private let exportQueue = DispatchQueue(label: "epscan.export", qos: .userInitiated)
+  private let exportQueue = DispatchQueue(label: "epscan.export", qos: .userInitiated, autoreleaseFrequency: .workItem)
   /// The library's small positives are written one after another, never two to one file at once.
   private static let libraryWrites = DispatchQueue(label: "epscan.library-writes", qos: .utility)
   private var renderWork: DispatchWorkItem?
@@ -614,7 +649,7 @@ final class AppModel: ObservableObject {
     }
   }
   private var demaskPending = [UUID: String]()
-  private let demaskQueue = DispatchQueue(label: "local.epscan.demask-thumbnails", qos: .utility)
+  private let demaskQueue = DispatchQueue(label: "local.epscan.demask-thumbnails", qos: .utility, autoreleaseFrequency: .workItem)
   /// The switcher's stops, in the order a roll goes through them: three steps after the library.
   /// 去漏光 is not one of them but ②'s last part, for the frames that need it: while it is open ②
   /// stays lit, its segment reading 「② 去色罩 › 去漏光」.
@@ -1206,7 +1241,9 @@ final class AppModel: ObservableObject {
     }
     scanner.onScan = { [weak self] url in self?.receiveScan(url) }
     scanner.onFinished = { [weak self] error in self?.finishScan(error) }
+    watchMemory()
   }
+  deinit { memoryWatch?.cancel() }
   func start() {
     scanner.start()
     updateMCP()
@@ -3415,7 +3452,7 @@ final class AppModel: ObservableObject {
   /// region drawn shows at once, with the slopes before, and again if they changed. Each frame's
   /// edges are kept by what they were read from (`edgesKey`), so only the frames changed are read
   /// again (until 0.23.8 every frame of the roll was, and the frame shown waited behind them all).
-  let estimateQueue = DispatchQueue(label: "epscan.estimate", qos: .userInitiated)
+  let estimateQueue = DispatchQueue(label: "epscan.estimate", qos: .userInitiated, autoreleaseFrequency: .workItem)
   /// Each frame's edges as last read for the estimate; only on `estimateQueue`.
   private var keptEdges = [UUID: (key: String, edges: ImagePipeline.EdgeRatios)]()
   /// The estimate asked for last, read from `estimateQueue` so an older one stops early.
@@ -3966,7 +4003,11 @@ final class AppModel: ObservableObject {
     let key = "\(url.path)@\(maxDimension)" + (crosstalk.map { "-\($0.m)" } ?? "")
       + (flat.map { "-flat\($0.width)x\($0.height)-\($0.values.reduce(0, +))" } ?? "")
     readLock.lock()
-    let kept = read.first { $0.key == key }?.image
+    // A read used again goes first again: the frame shown, read by each of its renders, stays
+    // while a pass over the roll reads every other frame.
+    let found = read.firstIndex { $0.key == key }
+    let kept = found.map { read[$0].image }
+    if let found, found > 0 { read.insert(read.remove(at: found), at: 0) }
     readLock.unlock()
     if let kept { return kept }
     let image = unmixed(try pipe.load(url, maxDimension: maxDimension))
@@ -3977,22 +4018,67 @@ final class AppModel: ObservableObject {
     // estimates read of every frame: kept by the memory they take, the newest first. Four kept
     // whatever their size, a copy session's 600-pixel reads pushed out the 3000-pixel frames
     // shown, and each pass decoded the 367 MB files again.
+    trimReads(to: Self.readBudget)
+    readLock.unlock()
+    return image
+  }
+  /// The reads past `budget` let go, the least recently used first; the newest always kept
+  /// (`readLock` held).
+  private func trimReads(to budget: Int) {
     var bytes = 0
     var keep = 0
     for entry in read {
       bytes += entry.image.bytesPerRow * entry.image.height
-      if keep > 0 && bytes > Self.readBudget { break }
+      if keep > 0 && bytes > budget { break }
       keep += 1
     }
     read.removeLast(read.count - keep)
-    readLock.unlock()
-    return image
   }
-  /// The memory the files read are kept in: a sixteenth of the Mac's, from 320 MB (four frames
-  /// at 3000 pixels, 16 bits a channel, and a roll's 600-pixel copies) to 1.5 GB. On 16 GB that is
-  /// 1 GB, about twenty copy frames: a roll's new slopes convert every frame again, and past what
-  /// is kept each one is decoded from its 367 MB file again (7 s at the ninth frame with 320 MB).
-  static let readBudget = min(max(Int(ProcessInfo.processInfo.physicalMemory / 16), 320 << 20), 1536 << 20)
+  /// The memory the files read are kept in: a forty-eighth of the Mac's, 256 to 768 MB; 341 MB on
+  /// 16 GB, the frame shown, the two either side of it and the roll's small copies. It was a
+  /// sixteenth (1 GB on 16 GB, every frame of a 14-frame copy roll at 3000 pixels), when a frame
+  /// missed was decoded from its 367 MB file again; it is read from its small copy now
+  /// (`Proxies`), some 30 ms a frame. A frame switch, made ahead, is as quick (23 ms); a pass over
+  /// a 14-frame roll takes 2.0 s rather than 1.6; 340 MB less is kept.
+  nonisolated(unsafe) static var readBudget = min(max(Int(ProcessInfo.processInfo.physicalMemory / 48), 256 << 20), 768 << 20)
+  /// The reads kept while the system is short of memory: the frame shown and little else.
+  nonisolated(unsafe) static var pressedReadBudget = 96 << 20
+  /// The system's memory pressure, watched for as long as the model is (`relieveMemory`).
+  private var memoryWatch: DispatchSourceMemoryPressure?
+  func watchMemory() {
+    guard memoryWatch == nil else { return }
+    let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    source.setEventHandler { [weak self, weak source] in
+      guard let self, let event = source?.data else { return }
+      self.relieveMemory(critical: event.contains(.critical))
+    }
+    source.activate()
+    memoryWatch = source
+  }
+  /// How many times the memory kept to be quicker was let go, for the self-test.
+  private(set) var memoryRelieved = 0
+  /// What the files read and kept take, for the self-test.
+  var readKeptBytes: Int { readLock.withLock { read.reduce(0) { $0 + $1.image.bytesPerRow * $1.image.height } } }
+  /// What is kept only to be quicker let go, the system being short of memory: on 16 GB with a
+  /// browser and the app's roll open, what it kept was compressed and decompressed again to be
+  /// used, slower than reading it again. Kept: the frame shown and what its render needs, the
+  /// film strip's positives, the light table's page shown. With `critical`, the frame made ahead
+  /// too.
+  func relieveMemory(critical: Bool) {
+    memoryRelieved += 1
+    readLock.withLock { trimReads(to: Self.pressedReadBudget) }
+    DustKept.shared.trim(to: 1)
+    DustKept.heals.trim(to: 1)
+    HealProgress.shared.trim(to: 1)
+    overviewCache.trim(to: 1)
+    if sheetPrints.count > 1 { sheetPrints.removeLast(sheetPrints.count - 1) }
+    sheetAheadKey = nil
+    if critical { prepareLock.withLock { (prepared, preparedRaw) = (nil, nil) } }
+    // Core Image's own: its buffers and the pictures it holds for its renders. What is let go goes
+    // back to the system at once, malloc's large cache being off (`LSEnvironment` in Info.plist;
+    // `malloc_zone_pressure_relief` gave nothing back on macOS 27.2).
+    renderQueue.async { ImagePipeline.shared.context.clearCaches() }
+  }
   private func uncorrectedSource(for frame: FilmFrame, full: Bool, maxDimension: Int?) throws -> CGImage {
     if let path = frame.scanPath, frame.hasFullResolution {
       let raw = try load(URL(fileURLWithPath: path), maxDimension: full ? nil : maxDimension ?? 2200)
@@ -4342,12 +4428,15 @@ final class AppModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
           guard let self else { return }
           self.step(0.2, "排接触表", token)
-          let tiles = zip(page, aspects).map { f, aspect -> (name: String, image: CGImage?, aspect: CGFloat) in
-            (f.name, positive ? positives[f.id]
-              : original ? (try? self.dustFreeSource(for: f, full: false, maxDimension: 480)).flatMap { ImagePipeline.shared.original($0, settings: f.adjustments, oriented: false, gains: self.rawGains(f)) }
-              : (try? self.source(for: f, maxDimension: 480)).map { ImagePipeline.shared.neutralNegative($0, settings: f.adjustments) }, aspect)
+          // On a global queue for positives, which drains no pool of its own between blocks.
+          let (tiles, sheet) = autoreleasepool { () -> ([(name: String, image: CGImage?, aspect: CGFloat)], CGImage?) in
+            let tiles = zip(page, aspects).map { f, aspect -> (name: String, image: CGImage?, aspect: CGFloat) in
+              (f.name, positive ? positives[f.id]
+                : original ? (try? self.dustFreeSource(for: f, full: false, maxDimension: 480)).flatMap { ImagePipeline.shared.original($0, settings: f.adjustments, oriented: false, gains: self.rawGains(f)) }
+                : (try? self.source(for: f, maxDimension: 480)).map { ImagePipeline.shared.neutralNegative($0, settings: f.adjustments) }, aspect)
+            }
+            return (tiles, Self.composeSheet(tiles, pages: pages))
           }
-          let sheet = Self.composeSheet(tiles, pages: pages)
           DispatchQueue.main.async {
             guard self.revision == token else { return }
             if let sheet {
@@ -4492,7 +4581,7 @@ final class AppModel: ObservableObject {
   private let prepareLock = NSLock()
   private var prepared: Prepared?
   private var preparing: (key: String, done: DispatchGroup)?
-  private let prepareQueue = DispatchQueue(label: "epscan.prepare", qos: .userInitiated)
+  private let prepareQueue = DispatchQueue(label: "epscan.prepare", qos: .userInitiated, autoreleaseFrequency: .workItem)
   /// Main thread: the frame a picture is made ahead for, and the frame last shown, for which way
   /// the frames are being gone through.
   private var preparedFor: UUID?
@@ -5398,7 +5487,7 @@ final class AppModel: ObservableObject {
       }
     }
   }
-  private let histogramQueue = DispatchQueue(label: "epscan.table-histograms", qos: .userInitiated)
+  private let histogramQueue = DispatchQueue(label: "epscan.table-histograms", qos: .userInitiated, autoreleaseFrequency: .workItem)
   /// The table's histograms asked for last, and whether they are still being worked out.
   private var tableHistogramsToken = 0
   private(set) var tableHistogramsPending = false

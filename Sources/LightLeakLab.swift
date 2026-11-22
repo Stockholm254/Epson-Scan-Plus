@@ -101,7 +101,7 @@ final class LeakLab: ObservableObject {
   private var baseRevision = 0
   /// The reference, 640 px across, as the fit reads it.
   private var guide: LeakImage?
-  private let queue = DispatchQueue(label: "epscan.leak", qos: .userInitiated)
+  private let queue = DispatchQueue(label: "epscan.leak", qos: .userInitiated, autoreleaseFrequency: .workItem)
   private var generation = 0
   /// The preview asked for last, not yet begun (`previewLock`): a fader dragged asks for one each
   /// step, and the queue takes the newest when its turn comes.
