@@ -7,8 +7,8 @@
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIconName</key><string>AppIcon</string>
 <key>CFBundleIdentifier</key><string>local.epscan.mac</string>
-<key>CFBundleVersion</key><string>116</string>
-<key>CFBundleShortVersionString</key><string>0.26.10</string>
+<key>CFBundleVersion</key><string>117</string>
+<key>CFBundleShortVersionString</key><string>0.26.11</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
