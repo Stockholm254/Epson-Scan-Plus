@@ -8,7 +8,13 @@ import SwiftUI
 /// 预览. Its 自动 is the automatic ends' menu above it (`Adjustments.endsWay`, from 0.24.3). From 0.24 it is in the conversion (`Adjustments.printLevels`): its histogram runs past
 /// 0 and 255 as far as the frame does, and its points with it.
 struct LevelsPanel: View {
-  @ObservedObject var m: AppModel
+  /// The model through the window's gate, as the window sees it; its own edits at once (`LevelsState`).
+  @Gated var m: AppModel
+  @ObservedObject private var state: LevelsState
+  init(m: AppModel) {
+    _m = Gated(wrappedValue: m)
+    state = m.levelsState
+  }
   @AppStorage("levelsChannel") private var channel = 0
   static let channelNames = ["RGB", "红", "绿", "蓝"]
   private var levels: Levels { m.settings.printLevels ?? Levels() }

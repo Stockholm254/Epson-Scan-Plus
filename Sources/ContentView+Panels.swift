@@ -8,14 +8,14 @@ extension ContentView {
   var leftPanel: some View {
     VStack(spacing: 0) {
       Group {
-        if m.page == .capture {
+        if panelsAt.page == .capture {
           Picker("来源", selection: $m.captureSource) {
             ForEach(AppModel.CaptureSource.allCases, id: \.self) { Text($0.short).tag($0).help($0.rawValue) }
           }
-        } else if m.page != .library {
+        } else if panelsAt.page != .library {
           // ② the film, its preset and calibrating it, its base and the frame's extent; ③ exporting:
           // each step its own, named, not a tab of the other's.
-          Text(m.convertStep == .demask ? "② 胶片与画面" : "③ 输出").font(.system(size: 12, weight: .semibold))
+          Text(panelsAt.step == .demask ? "② 胶片与画面" : "③ 输出").font(.system(size: 12, weight: .semibold))
             .frame(maxWidth: .infinity)
         }
       }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.vertical, 10)
@@ -24,19 +24,18 @@ extension ContentView {
         VStack(alignment: .leading, spacing: 18) {
           // One tab over the other as they change, cross-fading, not one under the other.
           ZStack(alignment: .topLeading) {
-            if m.page == .capture {
+            if panelsAt.page == .capture {
               switch m.captureSource {
               case .scanner: scanTab.transition(.opacity)
               case .camera: cameraTab.transition(.opacity)
               }
             } else {
-              switch m.convertStep {
+              switch panelsAt.step {
               case .demask: filmTab.transition(.opacity)
               case .grade: outputTab.transition(.opacity)
               }
             }
           }
-          .animation(.easeInOut(duration: 0.18), value: m.convertStep)
           .animation(.easeInOut(duration: 0.18), value: m.captureSource)
           Spacer(minLength: 16)
         }.padding(16).buttonStyle(.bordered).controlSize(.small)

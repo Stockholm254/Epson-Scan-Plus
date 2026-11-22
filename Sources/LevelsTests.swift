@@ -196,6 +196,14 @@ enum LevelsTests {
     try check(toolWins && pickerWins && model.levelsPicker == .grey,
       "中性灰 taken up puts 色阶's white eyedropper down, so the click goes to it; an eyedropper picked up puts the tool down; 选择 leaves the eyedropper held")
     model.levelsPicker = nil
+    // The panel sees the model through the window's gate, as the window does, and its own edits at
+    // once: observing the whole model, it was drawn again at every step of any drag (some 19 ms).
+    let editsBefore = model.levelsState.edits
+    model.changeLevels("色阶输入白点") { $0[0].white = 0.9 }
+    let fields = Mirror(reflecting: LevelsPanel(m: model)).children.map { String(describing: type(of: $0.value)) }
+    try check(model.levelsState.edits == editsBefore + 1 && !fields.contains { $0.contains("ObservedObject<AppModel>") }
+      && fields.contains { $0.contains("Gated") } && fields.contains { $0.contains("ObservedObject<LevelsState>") },
+      "色阶's panel follows its own edits at once and the rest of the model through the window's gate (\(fields.joined(separator: ", ")))")
 
   }
 }

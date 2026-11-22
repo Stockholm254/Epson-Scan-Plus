@@ -46,6 +46,44 @@ final class AppModel: ObservableObject {
   /// What the table's last picture was made from: the same again (another frame selected, back
   /// from the single frame), and it is shown as it is, not made again.
   private var tablePrintKey: String?
+  /// A page of the contact sheet laid out from the film strip's positives, by what it reads
+  /// (`sheetKey`): the last few, with the positives they were laid out from, kept so that no
+  /// other picture comes at their place while the key stands for them.
+  private var sheetPrints: [(key: String, image: CGImage, tiles: [CGImage])] = []
+  private var sheetAheadKey: String?
+  /// What a page of the contact sheet laid out from `positives` reads: each tile's picture, else
+  /// its conversion.
+  private func sheetKey(_ page: [FilmFrame], aspects: [CGFloat], index: Int, positive: Bool, original: Bool, pages: Int, positives: [UUID: CGImage]) -> String {
+    "sheet \(index) \(positive) \(original) \(original && preferences.balanceRawView) \(pages)|" + zip(page, aspects).map { f, aspect in
+      "\(f.name) \(aspect) " + (positive ? positives[f.id].map { "\(ObjectIdentifier($0).hashValue)" } ?? "-" : analysisKey(f, everything: true))
+    }.joined(separator: "|")
+  }
+  private func keepSheet(_ key: String, _ image: CGImage, tiles: [CGImage]) {
+    sheetPrints.removeAll { $0.key == key }
+    sheetPrints.insert((key, image, tiles), at: 0)
+    if sheetPrints.count > 4 { sheetPrints.removeLast(sheetPrints.count - 4) }
+  }
+  /// The same page laid out for the other step of module ②, off the main thread: ③'s graded
+  /// positives while ② shows, ②'s de-masked ones (once made) while ③ does, so that the step's
+  /// switch shows its page at once.
+  private func sheetAhead(page: [FilmFrame], aspects: [CGFloat], index: Int, pages: Int) {
+    guard self.page == .convert, !showsNegative else { return }
+    let other = showsDemasked ? thumbnails : thumbnails.merging(demaskThumbnails) { _, demasked in demasked }
+    // ②'s own not made yet for every frame here: nothing to lay out ahead.
+    guard showsDemasked || page.allSatisfy({ demaskThumbnails[$0.id] != nil }) else { return }
+    let key = sheetKey(page, aspects: aspects, index: index, positive: true, original: false, pages: pages, positives: other)
+    guard key != sheetAheadKey, !sheetPrints.contains(where: { $0.key == key }) else { return }
+    sheetAheadKey = key
+    let tiles = zip(page, aspects).map { f, aspect -> (name: String, image: CGImage?, aspect: CGFloat) in (f.name, other[f.id], aspect) }
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      let sheet = Self.composeSheet(tiles, pages: pages)
+      DispatchQueue.main.async {
+        guard let self, self.sheetAheadKey == key else { return }
+        self.sheetAheadKey = nil
+        if let sheet { self.keepSheet(key, sheet, tiles: tiles.compactMap(\.image)) }
+      }
+    }
+  }
   /// The picture the canvas shows. Set, it updates the window, as published state does; a new
   /// picture of the single frame goes to the canvas alone (`showOnCanvas`).
   var displayed: CGImage? {
@@ -253,6 +291,18 @@ final class AppModel: ObservableObject {
   /// What lies under the pointer over the single frame, before the curves, for their marks: an
   /// object of its own, as the window need not update when the pointer moves.
   let curveState = CurveState()
+  /// The window the canvas lies in, for a change of the whole window to cross-fade (`ContentView.fadeWindow`).
+  weak var canvasWindow: NSWindow?
+  /// The canvas, told its picture is to glide to where the next layout puts it (the panels coming
+  /// or going around it), rather than jump.
+  var glidePicture: (() -> Void)?
+  /// When the canvas's picture transition under way (a cross-fade, a slide, a page) is over: a
+  /// change of the canvas's size waits for it, as one over the other showed both pictures at once.
+  var canvasSettlesAt: CFTimeInterval = 0
+  /// The canvas has a change of view in flight (`FilmCanvasView.moving`).
+  var canvasMoving: (() -> Bool)?
+  /// 色阶's own edits, which its panel draws at once while the window waits for its gate.
+  let levelsState = LevelsState()
   /// The curves left off the single frame's picture for a while, to see it without them: only the
   /// picture shown, never the frame's settings, its film-strip copy or an export.
   @Published var curvesBypassed = false {
@@ -4266,12 +4316,20 @@ final class AppModel: ObservableObject {
         let aspects = page.map { sheetAspect($0, positive: positive) }
         let index = contactPage
         // Each tile as it is: the film strip's positive, else the frame's own conversion.
-        let key = "sheet \(index) \(positive) \(original) \(original && preferences.balanceRawView) \(pages)|" + zip(page, aspects).map { f, aspect in
-          "\(f.name) \(aspect) " + (positive ? positives[f.id].map { "\(ObjectIdentifier($0).hashValue)" } ?? "-" : analysisKey(f, everything: true))
-        }.joined(separator: "|")
+        let key = sheetKey(page, aspects: aspects, index: index, positive: positive, original: original, pages: pages, positives: positives)
         if let kept = tablePrint, kept.page == index, kept.positive == positive, tablePrintKey == key, positive {
           displayed = kept.image
           rendering = false
+          return
+        }
+        // Laid out before, or ahead for the other step (`sheetAhead`): ② ↔ ③ shows it at once,
+        // cross-fading with the panels, where it came a quarter to half a second after them.
+        if positive, let hit = sheetPrints.first(where: { $0.key == key }) {
+          displayed = hit.image
+          tablePrint = (index, positive, hit.image)
+          tablePrintKey = key
+          rendering = false
+          sheetAhead(page: page, aspects: aspects, index: index, pages: pages)
           return
         }
         // Back from the single frame, the page as it was until the new one is laid out.
@@ -4296,6 +4354,10 @@ final class AppModel: ObservableObject {
               self.displayed = sheet
               self.tablePrint = (index, positive, sheet)
               self.tablePrintKey = key
+              if positive {
+                self.keepSheet(key, sheet, tiles: tiles.compactMap(\.image))
+                self.sheetAhead(page: page, aspects: aspects, index: index, pages: pages)
+              }
             }
             self.rendering = false
           }
@@ -4965,6 +5027,53 @@ final class AppModel: ObservableObject {
       group.leave()
     }
   }
+  /// The film strip's frame under the pointer, in the single view: once the pointer has stayed on
+  /// it a moment (`hoverDwell`), its picture is made ahead as the next frame's is (`prepareAhead`),
+  /// so that a click on it shows it as soon as → would the next one, where a jump read and
+  /// converted it only then (some 0.15 s on a copy). One is kept at a time: off the strip again
+  /// without a click, the frame beside the one shown is made ahead again, as it was.
+  func stripHover(_ id: UUID, inside: Bool) {
+    hoverWork?.cancel()
+    if inside {
+      stripHovered = id
+      guard singleView, id != selectedID else { return }
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.stripHovered == id, self.singleView, id != self.selectedID,
+          let frame = self.frames.first(where: { $0.id == id })
+        else { return }
+        self.prepareAhead(frame)
+        self.hoverPrepared += 1
+      }
+      hoverWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDwell, execute: work)
+    } else if stripHovered == id {
+      stripHovered = nil
+      guard singleView, let shown = selected, preparedFor != nil, preparedFor != neighbourAhead(of: shown) else { return }
+      let token = revision
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.stripHovered == nil, self.revision == token, !self.rendering, self.selectedID == shown.id else { return }
+        self.readAhead(around: shown, token: token)
+      }
+      hoverWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDwell, execute: work)
+    }
+  }
+  /// How long the pointer stays on a frame of the strip before its picture is made: passing over
+  /// frames on the way to another starts nothing.
+  static let hoverDwell = 0.1
+  private var stripHovered: UUID?
+  private var hoverWork: DispatchWorkItem?
+  /// How many hovered frames had their picture made ahead, for the self-test.
+  private(set) var hoverPrepared = 0
+  /// The frame `readAhead` makes ahead beside `frame`, the way the frames are being gone through.
+  private func neighbourAhead(of frame: FilmFrame) -> UUID? {
+    guard let i = frames.firstIndex(where: { $0.id == frame.id }) else { return nil }
+    let ahead = goingBack ? i - 1 : i + 1
+    return frames.indices.contains(ahead) ? frames[ahead].id : nil
+  }
+  /// Whether frame `id`'s picture is the one made ahead, done and still what it reads: a click on
+  /// it now shows it at once (`preparedHolds`). For the self-test.
+  func madeAhead(_ id: UUID) -> Bool { preparedHolds(for: id) }
   /// What module ①'s raw picture of `frame` reads, for one made ahead to stand for it.
   private func rawReadyKey(_ frame: FilmFrame) -> String {
     analysisKey(frame, everything: true) + "|raw|\(String(describing: rawGains(frame)))"

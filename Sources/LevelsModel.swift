@@ -5,6 +5,15 @@ import Foundation
 /// the conversion (`Adjustments.printLevels`); the levels a frame was set with on the picture as
 /// shown before then (`Adjustments.levels`) and 影调's old 白色 and 黑色 stay as they were until
 /// cleared.
+/// Counts 色阶's own edits, as `CurveState.edits` counts the curves': its panel follows each at
+/// once, its points under the hand while the window waits for its gate during the drag, and is
+/// otherwise updated with the window. Observing the whole model, it was drawn again with every
+/// change of it, the window's gate passed by: some 19 ms at each step of a curve or a slider
+/// dragged, the curve's point falling behind the pointer.
+final class LevelsState: ObservableObject {
+  @Published var edits = 0
+}
+
 extension AppModel {
   /// The frame's levels changed as `mutate` changes them; no change left is none (`Levels.normalized`).
   func changeLevels(_ name: String, separate: Bool = false, _ mutate: (inout Levels) -> Void) {
@@ -13,6 +22,7 @@ extension AppModel {
       mutate(&l)
       s.printLevels = l.normalized
     }
+    levelsState.edits &+= 1
   }
   /// An eyedropper's press: `reading`, what lies under it as the levels take it in (on the
   /// print's scale, `PrintLevelsInput`). Black and white set each channel's input end there, so

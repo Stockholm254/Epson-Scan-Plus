@@ -39,6 +39,8 @@ struct ScanCanvas: NSViewRepresentable {
     model.pictureChanged = { [weak v] in v?.modelChanged() }
     model.zoomChanged = { [weak v] in v?.zoomChanged() }
     model.glideZoom = { [weak v] zoom, anchor in v?.glideZoom(to: zoom, about: anchor) }
+    model.glidePicture = { [weak v] in v?.startGlide() }
+    model.canvasMoving = { [weak v] in v?.moving ?? false }
     return v
   }
   func updateNSView(_ view: FilmCanvasView, context: Context) {
@@ -177,7 +179,21 @@ final class FilmCanvasView: NSView {
     }
     let shown = ScreenCopy.of(p.image)
     if (pictureLayer.contents as AnyObject?) !== shown { pictureLayer.contents = shown }
-    if pictureLayer.frame != p.rect { pictureLayer.frame = p.rect }
+    if pictureLayer.frame != p.rect {
+      // The canvas resized by the panels coming or going (`gliding`): the picture moves to its
+      // new place, rather than jumping there under the window's cross-fade.
+      if gliding, !pictureLayer.isHidden, pictureLayer.contents != nil, !snapshotting {
+        // Flipped: a point of the canvas at (x, y) lies at (minX + x, maxY − y) in the window.
+        let now = convert(bounds, to: nil)
+        Self.glide(pictureLayer, to: p.rect, shift: CGPoint(x: glideFrom.minX - now.minX, y: now.maxY - glideFrom.maxY))
+        // Placed again in this layout, from where it is then.
+        glideFrom = now
+        glideBegan = true
+        endGlide(after: 0.3)
+      } else {
+        pictureLayer.frame = p.rect
+      }
+    }
     pictureLayer.isHidden = p.covered
     if let (detail, area) = p.detail {
       if (detailLayer.contents as AnyObject?) !== detail { detailLayer.contents = detail }
@@ -193,6 +209,52 @@ final class FilmCanvasView: NSView {
     }
   }
   override var wantsDefaultClipping: Bool { true }
+  /// A change of the picture's place in the layout under way glides (`AppModel.glidePicture`):
+  /// the marks over it (the frames, the selection) and its plate are put away meanwhile, and come
+  /// back where they then lie once it has arrived.
+  private(set) var gliding = false
+  private var glideBegan = false
+  private var marksBack: DispatchWorkItem?
+  /// The canvas's place in the window as the glide was asked for: the picture glides from where
+  /// it was on the screen, the canvas itself moved by a panel gone or come.
+  private var glideFrom = CGRect.zero
+  func startGlide() {
+    gliding = true
+    glideBegan = false
+    glideFrom = convert(bounds, to: nil)
+    overlay.isHidden = true
+    // The layout this turn lays out is done by the next: the picture not moved, nothing glides.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.gliding, !self.glideBegan else { return }
+      self.endGlide(after: 0)
+    }
+  }
+  private func endGlide(after delay: Double) {
+    marksBack?.cancel()
+    let back = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.gliding = false
+      self.marksBack = nil
+      self.overlay.isHidden = false
+      self.overlay.needsDisplay = true
+      self.overlay.layer?.add(Self.fade(from: 0, to: 1, duration: 0.16), forKey: "glide.show")
+      self.needsDisplay = true
+    }
+    marksBack = back
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: back)
+  }
+  static func glide(_ l: CALayer, to rect: CGRect, shift: CGPoint = .zero) {
+    let from = l.presentation() ?? l
+    let position = CGPoint(x: from.position.x + shift.x, y: from.position.y + shift.y), bounds = from.bounds
+    l.frame = rect
+    for (key, value) in [("position", NSValue(point: position)), ("bounds", NSValue(rect: bounds))] {
+      let a = CABasicAnimation(keyPath: key)
+      a.fromValue = value
+      a.duration = 0.28
+      a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      l.add(a, forKey: "glide." + key)
+    }
+  }
   /// Follows the model: on every update of the window, and by itself for each new picture of the
   /// single frame, which the model hands the canvas without updating the window around it.
   func modelChanged() {
@@ -230,6 +292,7 @@ final class FilmCanvasView: NSView {
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if let window { model?.canvasWindow = window }
     applyFocusRequest()
     if !loupe.isHidden { loupe.layoutOnTable() }
     ScreenCopy.space = window?.colorSpace?.cgColorSpace
@@ -772,6 +835,7 @@ final class FilmCanvasView: NSView {
     }
     slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.add(slide, forKey: "page")
+    model.canvasSettlesAt = CACurrentMediaTime() + slide.duration
   }
   /// The single view's neutral surround: near black in the dark appearance, a light grey in the
   /// light one, as the window around it is.
@@ -1251,6 +1315,8 @@ final class FilmCanvasView: NSView {
   }
   /// The plate and its shadow under a picture filling `rect`, at the drawing's own scale.
   func drawShadowPlate(around rect: CGRect) {
+    // While the picture glides to a new place the plate is left out, drawn where it lands after.
+    guard !gliding || snapshotting else { return }
     let m = Self.plateMargin, cap = m + Self.plateCorner
     let device = NSGraphicsContext.current?.cgContext.userSpaceToDeviceSpaceTransform ?? .identity
     let scale = max(1, (hypot(device.a, device.b) * 4).rounded() / 4)
@@ -1951,6 +2017,9 @@ final class FilmCanvasView: NSView {
   /// A frame opened from the light table on its way to the middle: the table's picture, the view
   /// closing in on the frame, its own picture over it, until the frame's own is drawn.
   private(set) var opening: (cover: CALayer, picture: CALayer, over: CGImage?, grown: Bool)?
+  /// A frame flying in or out, the view turning or settling into a crop: layers of it over the
+  /// canvas, laid out for its size as it was.
+  var moving: Bool { (opening.map { !$0.grown } ?? false) || change != nil || turningBack != nil }
   /// Finishes an opening once the frame's own picture is here, or the table is back; plays any
   /// other change of view once its new picture is.
   func settleOpening() {
@@ -2052,6 +2121,8 @@ final class FilmCanvasView: NSView {
     CATransaction.commit()
     opening = (cover, picture, model.displayed, false)
     openedFrom = from
+    // The panels coming or going with the single view wait for the frame to have flown in.
+    model.canvasSettlesAt = max(model.canvasSettlesAt, CACurrentMediaTime() + (still ? 0.2 : 0.5))
 
     // Grown once it is seen to have arrived: what is left of the spring is too small to see.
     DispatchQueue.main.asyncAfter(deadline: .now() + (still ? 0.2 : 0.55)) { [weak self] in
@@ -3095,7 +3166,9 @@ final class CanvasOverlay: NSView {
   weak var canvas: FilmCanvasView?
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func draw(_ dirtyRect: NSRect) { canvas?.drawOverlays() }
+  override func draw(_ dirtyRect: NSRect) {
+    canvas?.drawOverlays()
+  }
 }
 
 /// A menu item that runs a closure.

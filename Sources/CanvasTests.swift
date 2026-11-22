@@ -406,6 +406,35 @@ enum CanvasTests {
       "going on to the next frame shows the picture made ahead while the one before was looked at (\(model.preparedTaken - takenBefore) taken)")
     try check(shownAtOnce && heldAtOnce && model.windowGate.sent > sentBefore,
       "and puts it on the canvas as the frame is chosen, the window updated after it, not before")
+    // A frame further off, the pointer stayed on it in the strip: made ahead as the next one is,
+    // and shown at once when it is clicked; passed over quickly, nothing is made.
+    let far = model.frames[0].id
+    let hoveredBefore = model.hoverPrepared
+    model.stripHover(far, inside: true)
+    model.stripHover(far, inside: false)
+    settle(AppModel.hoverDwell + 0.15)
+    let passedOver = model.hoverPrepared == hoveredBefore
+    model.stripHover(far, inside: true)
+    for _ in 0..<80 where !model.madeAhead(far) { settle(0.05) }
+    let hoverMade = model.hoverPrepared == hoveredBefore + 1 && model.madeAhead(far)
+    let jumpTaken = model.preparedTaken, jumpEarly = model.preparedShownEarly
+    model.select(far)
+    let jumpShown = model.shownFrameID == far && model.preparedShownEarly == jumpEarly + 1
+    for _ in 0..<40 where model.rendering { settle(0.1) }
+    model.stripHover(far, inside: false)
+    try check(passedOver && hoverMade && jumpShown && model.preparedTaken == jumpTaken + 1,
+      "a frame further off in the strip, the pointer kept on it a moment, is made ahead and shown at once when clicked; passed over, nothing is made")
+    // Left without a click, the frame after the one shown is made ahead again.
+    model.select(model.frames[1].id)
+    for _ in 0..<40 where model.rendering { settle(0.1) }
+    let next = model.frames[2].id
+    for _ in 0..<80 where !model.madeAhead(next) { settle(0.05) }
+    model.stripHover(far, inside: true)
+    for _ in 0..<80 where !model.madeAhead(far) { settle(0.05) }
+    let swapped = model.madeAhead(far) && !model.madeAhead(next)
+    model.stripHover(far, inside: false)
+    for _ in 0..<80 where !model.madeAhead(next) { settle(0.05) }
+    try check(swapped && model.madeAhead(next), "and left without a click, the frame after the one shown is made ahead again, as it was")
     // ①'s raw picture too.
     model.page = .capture
     model.select(model.frames[0].id)

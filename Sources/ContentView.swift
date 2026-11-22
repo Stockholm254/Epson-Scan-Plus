@@ -30,6 +30,30 @@ struct ContentView: View {
   /// The colour mixer's kind of move shown: hue, saturation or luminance.
   @AppStorage("mixerKind") private var mixerKind = 0
   @State private var inspector = true
+  /// ③'s contact sheet looked at undisturbed (`sheetFocus`): the inspector shown there only once
+  /// its key asks for it, and put away again the next time.
+  @State private var focusInspector = false
+  /// The sidebar the same way: put away on the sheet, shown there once its key asks for it.
+  @State private var focusSidebar = false
+  /// `sheetFocusNow` as the window shows it: a moment later, once the step's or the view's own
+  /// change is on the screen (`follow`).
+  @State private var focusShown = false
+  /// The module and step the side panels show: the canvas, its bars and the toolbar's switch take
+  /// a new one at once, the panels in the run loop's next turn (`follow`). Made at once, the
+  /// new step's panels (③'s some 30 sliders) held the switch's first frame back 0.1–0.25 s, the
+  /// whole window still, then everything changed together; now the picture's cross-fade (drawn by
+  /// Core Animation, off the main thread) is under way while they are made.
+  @State var panelsAt = PanelsAt(page: AppModel.firstPage, step: .demask)
+  /// The inspector's own while it goes into ③'s sheet focus: it keeps the step it showed, rather
+  /// than showing the new step's sections a moment as it goes. Nil, it shows `panelsAt`.
+  @State private var inspectorFrozen: PanelsAt?
+  var rightAt: PanelsAt { inspectorFrozen ?? panelsAt }
+  struct PanelsAt: Equatable {
+    var page: AppModel.Page
+    var step: AppModel.ConvertStep
+    /// What 重置 and 同步 work on in the step shown, as `AppModel.stepScope` says for the model's.
+    var scope: SettingsScope { page == .convert ? (step == .grade ? .grading : .demasking) : .all }
+  }
   /// The status line shows a while after it changes, and stays while something is under way.
   /// The status line shows once something says a thing: at launch the library's own line says
   /// where to start, and the footer saying it again was a third copy.
@@ -38,16 +62,17 @@ struct ContentView: View {
   var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
     Binding(
       get: {
-        switch m.page {
+        switch panelsAt.page {
         case .library, .leak: return .detailOnly
-        case .convert: return convertSidebarShown ? .all : .detailOnly
+        case .convert: return (sheetFocus ? focusSidebar : convertSidebarShown) ? .all : .detailOnly
         case .capture: return captureSidebar
         }
       },
       set: { v in
-        switch m.page {
+        switch panelsAt.page {
         case .library, .leak: break
-        case .convert: convertSidebarShown = v != .detailOnly
+        case .convert:
+          if sheetFocus { focusSidebar = v != .detailOnly } else { convertSidebarShown = v != .detailOnly }
         case .capture: captureSidebar = v
         }
       })
@@ -55,7 +80,75 @@ struct ContentView: View {
   /// The inspector, put away on the library, whose rolls take the window; shown or hidden as left
   /// on the modules.
   var inspectorShown: Binding<Bool> {
-    Binding(get: { m.page != .library && inspector }, set: { if m.page != .library { inspector = $0 } })
+    Binding(
+      get: { panelsAt.page != .library && (sheetFocus ? focusInspector : inspector) },
+      set: { shown in
+        guard panelsAt.page != .library else { return }
+        if sheetFocus { focusInspector = shown } else { inspector = shown }
+        if shown { inspectorFrozen = nil }
+      })
+  }
+  /// ③'s contact sheet: the roll's pictures to look at, nothing beside them. Both side panels and
+  /// the film strip (the sheet is the whole roll already) are put away while it shows, and come
+  /// back as they were with a frame opened on its own or another step; their keys show them
+  /// meanwhile.
+  var sheetFocusNow: Bool {
+    m.page == .convert && m.convertStep == .grade && !m.singleView && !m.previewShowing && !m.frames.isEmpty
+  }
+  var sheetFocus: Bool { focusShown }
+  /// The panels and the sheet's focus as the model now has them, after the turn that shows the
+  /// step or the view, and after the canvas's own cross-fade or a frame flying in or out
+  /// (`AppModel.canvasSettlesAt`), so that the canvas changes its picture first and its size after. Both in one
+  /// turn, so the inspector does not show the new step's sections a moment before it goes.
+  func follow(after extra: Double = 0) {
+    let wait = max(extra, m.canvasSettlesAt - CACurrentMediaTime())
+    if wait > 0.01 { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { applyFollow() } } else { DispatchQueue.main.async { applyFollow() } }
+  }
+  func applyFollow(waited: Int = 0) {
+    // Another transition of the canvas begun meanwhile (the frame's own picture fading in over
+    // the strip's): after it too.
+    let left = m.canvasSettlesAt - CACurrentMediaTime()
+    if left > 0.01 && left < 1 { return follow() }
+    // A frame still flying, its layers laid out for the canvas as it was: until they are gone,
+    // up to a second more.
+    if m.canvasMoving?() == true, waited < 20 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { applyFollow(waited: waited + 1) }
+      return
+    }
+    let now = PanelsAt(page: m.page, step: m.convertStep), focus = sheetFocusNow
+    guard now != panelsAt || focus != focusShown else { return }
+    let focusing = focus && !focusShown
+    // Going, the panels go at once (fading out, they lay over the picture as it glides); coming,
+    // or another step's, they fade in.
+    fadeWindow(columns: !focusing) {
+      if focusing, !focusInspector { inspectorFrozen = panelsAt }
+      panelsAt = now
+      focusShown = focus
+      // Coming back, as the step is now.
+      if !focus { inspectorFrozen = nil }
+    }
+  }
+  /// A change of the window's layout made at once and cross-faded by Core Animation, off the main
+  /// thread: the panels made for another step, the inspector and the strip put away or brought
+  /// back. Animated by SwiftUI the inspector's slide laid the window out again at every frame,
+  /// some 55–115 ms each with ③'s sections, a third of the frames shown.
+  func fadeWindow(columns: Bool = true, _ change: () -> Void) {
+    if let window = m.canvasWindow, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      // The side columns cross-fade; the canvas's column does not, its picture gliding to where
+      // the new layout puts it (a cross-fade of it showed the sheet at both sizes at once).
+      m.glidePicture?()
+      for column in columns ? Self.sideColumns(of: window) : [] {
+        guard let layer = column.layer else { continue }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.25
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(fade, forKey: "panels")
+      }
+    }
+    var t = Transaction()
+    t.disablesAnimations = true
+    withTransaction(t, change)
   }
   /// Module ②'s sidebar, opened on calibrating the preset: its film tab, the section unfolded.
   func openCalibration() {
@@ -114,7 +207,7 @@ struct ContentView: View {
           PreviewDecisionBar(m: m, decision: decision).transition(.move(edge: .bottom).combined(with: .opacity))
         }
         // The open roll's strip, under the modules that work on it; the library shows every roll.
-        if m.page != .library { filmstrip.transition(.move(edge: .bottom).combined(with: .opacity)) }
+        if m.page != .library && !sheetFocus { filmstrip.transition(.move(edge: .bottom).combined(with: .opacity)) }
         if m.page == .leak, m.leak.busy != nil { LeakStatus(lab: m.leak) }
       }
       // The status line floats over the foot of the strip, a pane of glass of its own, rather than
@@ -141,6 +234,15 @@ struct ContentView: View {
     .animation(Liquid.pageChange, value: m.page)
     // ② ↔ ③: the same picture, the step's controls cross-fading in, as a page's do.
     .animation(Liquid.pageChange, value: m.convertStep)
+    .onAppear {
+      panelsAt = PanelsAt(page: m.page, step: m.convertStep)
+      focusShown = sheetFocusNow
+    }
+    .onChange(of: PanelsAt(page: m.page, step: m.convertStep)) { _, _ in follow() }
+    // Into ③'s contact sheet and out of it: the inspector and the strip go and come back, after
+    // the frame has flown in or out when the view changed.
+    .onChange(of: sheetFocusNow) { _, _ in follow() }
+    .onChange(of: sheetFocus) { _, on in if !on { (focusInspector, focusSidebar, inspectorFrozen) = (false, false, nil) } }
     // No sidebar on the library or ③: no key for one.
     .toolbar(removing: m.page == .library || m.page == .leak ? .sidebarToggle : nil)
     .navigationTitle(windowTitle)
@@ -216,14 +318,14 @@ struct ContentView: View {
       if showsScannerLamp { scannerLamp }
     }
     ToolbarItemGroup(placement: .navigation) {
-      if m.page == .leak {
+      if panelsAt.page == .leak {
         LeakToolbar(lab: m.leak)
       } else {
         // The library, a new project and importing are the library tab's, the first in the switcher.
         // The frame's colour and tone set from its own picture, on this Mac (`AutoAdjust`). Opening it
         // on the leak page stays in the 画面 menu (⌥⌘L) and the light table's context menu.
         // Each step's own keys: ③ the automatic grade, ② the dust it ringed.
-        if m.page == .convert && m.convertStep == .grade {
+        if panelsAt.page == .convert && panelsAt.step == .grade {
           Button {
             m.autoAdjust()
           } label: {
@@ -232,7 +334,7 @@ struct ContentView: View {
           .help("自动调整这张：白平衡和色阶回到自动，按画面定曝光和阴影冷暖，对比度、饱和度不动；只在本机计算，不上传，⌘Z 撤销（⇧⌘A）")
           .disabled(m.selected == nil || m.isWorking)
         }
-        if m.page == .convert && m.convertStep == .demask {
+        if panelsAt.page == .convert && panelsAt.step == .demask {
           // The dust found ringed on the single view, or the picture clear of rings.
           Toggle(isOn: $m.showDust) {
             Label("除尘标出", systemImage: CanvasTool.dust.symbol)
@@ -267,9 +369,9 @@ struct ContentView: View {
     ToolbarItem(placement: .status) { AssistantKey(m: m, panel: assistantPanel) }
       .sharedBackgroundVisibility(.hidden)
     ToolbarItemGroup(placement: .primaryAction) {
-      if m.page == .leak {
+      if panelsAt.page == .leak {
         LeakExportKey(lab: m.leak)
-      } else if m.page == .capture && m.captureSource == .scanner {
+      } else if panelsAt.page == .capture && m.captureSource == .scanner {
         Button {
           m.requestPreview()
         } label: {
@@ -281,7 +383,7 @@ struct ContentView: View {
           // The ticked frames, as the menu's 扫描勾选画面 says: 所选 is ⌘ / ⇧'s chosen in ③.
           Label("扫描勾选 \(m.enabledCount)", systemImage: "scanner")
         }.leadingAction().disabled(!m.scanner.ready || !m.hasScanTargets || m.isWorking)
-      } else if m.page == .convert && m.convertStep == .grade {
+      } else if panelsAt.page == .convert && panelsAt.step == .grade {
         // Exporting, ③'s, with its settings behind it in the sidebar.
         Menu {
           Button(m.exportSelectionTitle) { m.exportImages(all: false) }.disabled(m.selected == nil || m.isWorking)
@@ -304,12 +406,15 @@ struct ContentView: View {
     }
     ToolbarItem(placement: .primaryAction) {
       // The library has no inspector.
-      if m.page != .library {
+      if panelsAt.page != .library {
         Button {
-          withAnimation(Liquid.pageChange) { inspector.toggle() }
+          // As the panels come and go with a step: at once, the window cross-fading and the
+          // picture gliding to its new place, not the column sliding (the window laid out again at
+          // every frame of the slide).
+          fadeWindow(columns: !inspectorShown.wrappedValue) { inspectorShown.wrappedValue.toggle() }
         } label: {
-          Label(inspector ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.trailing")
-        }.help(inspector ? "隐藏右边的检查器" : "显示右边的检查器")
+          Label(inspectorShown.wrappedValue ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.trailing")
+        }.help(inspectorShown.wrappedValue ? "隐藏右边的检查器" : sheetFocus ? "显示右边的检查器（③ 的接触表里默认收起，好专心看照片）" : "显示右边的检查器")
       }
     }
   }
@@ -347,7 +452,7 @@ struct ContentView: View {
   }
   /// The scanner's lamp where the scanner is used, ① with the V850 as the source, or while it works.
   var showsScannerLamp: Bool {
-    (m.page == .capture && m.captureSource == .scanner) || m.scanner.busy || m.scanBatch.isActive
+    (panelsAt.page == .capture && m.captureSource == .scanner) || m.scanner.busy || m.scanBatch.isActive
   }
   var lampState: (lamp: StatusLED.Lamp, text: String) {
     if m.scanner.busy { return (.busy, m.scanner.cancellationHint == nil ? "工作中" : "取消中") }
@@ -365,7 +470,7 @@ struct ContentView: View {
   @ViewBuilder var viewControls: some View {
     Group {
     // With the camera the live view is a third way to look, beside the sheet and the frame.
-    if m.page == .capture && m.captureSource == .camera {
+    if panelsAt.page == .capture && m.captureSource == .camera {
       CaptureViewPicker(m: m)
     } else {
       // The single frame first: a roll opens on it.
@@ -404,9 +509,9 @@ struct ContentView: View {
   @ViewBuilder var toolControls: some View {
       // Capturing places the frames; ② takes the mask off (the crops and the base), ③ grades (its
       // own crop and straightening, as Lightroom's R, and the neutral grey).
-      let grading = m.page == .convert && m.convertStep == .grade
-      let tools: [CanvasTool] = m.page == .capture ? [.select, .crop, .base]
-        : m.convertStep == .demask ? [.select, .crop, .region, .base] : m.settings.isMonochrome ? [.select, .crop, .heal] : [.select, .crop, .heal, .neutral]
+      let grading = panelsAt.page == .convert && panelsAt.step == .grade
+      let tools: [CanvasTool] = panelsAt.page == .capture ? [.select, .crop, .base]
+        : panelsAt.step == .demask ? [.select, .crop, .region, .base] : m.settings.isMonochrome ? [.select, .crop, .heal] : [.select, .crop, .heal, .neutral]
       ForEach(tools, id: \.self) { t in
         // The crop key pressed again finishes cropping, as the panel's key, R and C do.
         let latched = m.tool == t, ownCrop = grading && t == .crop
@@ -426,7 +531,7 @@ struct ContentView: View {
           .accessibilityLabel(ownCrop ? "裁切与拉直" : t.rawValue)
       }
       // ②'s last, optional part: the frame shown into 去漏光, and back with its repair into ③.
-      if m.page == .convert && m.convertStep == .demask {
+      if panelsAt.page == .convert && panelsAt.step == .demask {
         Divider().frame(height: 18)
         Button {
           if let id = m.selectedID { m.openInLeak(id) }
@@ -472,7 +577,7 @@ struct ContentView: View {
       Spacer(minLength: 8)
       HStack(spacing: 8) { displayControls }.glassBar()
       // Module ① shows the raw picture, with nothing to adjust: turning it is ②'s.
-      if m.page != .capture { HStack(spacing: 8) { orientationControls }.glassBar() }
+      if panelsAt.page != .capture { HStack(spacing: 8) { orientationControls }.glassBar() }
     }
   }
   /// Which frame is shown, with the keys to the ones beside it; or how many there are.
@@ -637,7 +742,7 @@ struct ContentView: View {
       // The film base and the white balance the single frame converts with, at its top left; the
       // base's numbers on hover.
       // Not over ①'s raw picture, which nothing converts.
-      if m.singleView, !m.showsOriginal, let f = m.selected, f.adjustments.inputIsNegative {
+      if m.singleView, panelsAt.page != .capture, let f = m.selected, f.adjustments.inputIsNegative {
         HStack(spacing: 12) {
           HStack(spacing: 5) { Text("片基").foregroundStyle(.secondary); Text(m.baseShort(f)) }
           HStack(spacing: 5) { Text("白平衡").foregroundStyle(.secondary); Text(m.balanceShort(f)) }
@@ -737,8 +842,16 @@ struct ContentView: View {
   var rightPanel: some View {
     // One over the other as the module changes, cross-fading.
     ZStack {
-      if m.page == .capture { rollPanel.transition(.opacity) } else { adjustPanel.transition(.opacity) }
+      if rightAt.page == .capture { rollPanel.transition(.opacity) } else { adjustPanel.transition(.opacity) }
     }
+  }
+  /// The window's split view's columns other than the one the canvas lies in: the sidebar and
+  /// the inspector, as AppKit lays them out for `NavigationSplitView` and `.inspector`.
+  static func sideColumns(of window: NSWindow) -> [NSView] {
+    func splits(_ v: NSView) -> [NSSplitView] { (v as? NSSplitView).map { [$0] } ?? [] + v.subviews.flatMap(splits) }
+    func holdsCanvas(_ v: NSView) -> Bool { v is FilmCanvasView || v.subviews.contains(where: holdsCanvas) }
+    guard let content = window.contentView else { return [] }
+    return splits(content).flatMap { $0.arrangedSubviews }.filter { !holdsCanvas($0) && !($0 is NSSplitView) && !$0.subviews.contains { $0 is NSSplitView } }
   }
   /// Module ②'s sidebar's first tab: the film and where its slopes come from, the film base and
   /// the frame's extent, which are set once for a roll or a frame, before the picture is worked on.
@@ -767,15 +880,15 @@ struct ContentView: View {
   /// its base and the frame's extent are in the sidebar's first tab. Every section folds, and opens
   /// as it was left.
   var adjustPanel: some View {
-    let grading = m.convertStep == .grade
+    let grading = rightAt.step == .grade
     return ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         HStack {
           sectionTitle(grading ? "调色" : "去色罩", symbol: grading ? "slider.horizontal.3" : "circle.lefthalf.filled")
           Spacer()
           // This step's settings only: ③'s 重置 leaves the base and the repair, ②'s the grading.
-          let what = AppModel.scopeName(m.stepScope)
-          Button(m.multiSelected ? "重置所选的\(what)" : "重置\(what)") { m.resetAdjustments(m.stepScope) }.font(.system(size: 11))
+          let what = AppModel.scopeName(rightAt.scope)
+          Button(m.multiSelected ? "重置所选的\(what)" : "重置\(what)") { m.resetAdjustments(rightAt.scope) }.font(.system(size: 11))
             .help((m.multiSelected ? "把所选的 \(m.selection.count) 张的" : "把这一张的") + what + "恢复成新照片的样子"
               + (grading ? "；② 去色罩的设置和去漏光的修复不动" : "；③ 的调色不动，方向、画面范围和去漏光的修复保留"))
             .disabled(frameControlsOff)
@@ -839,11 +952,11 @@ struct ContentView: View {
           Button {
             m.syncSettings()
           } label: {
-            let what = AppModel.scopeName(m.stepScope)
+            let what = AppModel.scopeName(rightAt.scope)
             Label(m.multiSelected ? "同步\(what)到所选的 \(m.selection.count) 张" : "同步\(what)到本卷", systemImage: "square.on.square").frame(maxWidth: .infinity)
           }.buttonStyle(.bordered).controlSize(.regular)
-            .help((m.multiSelected ? "把这一张的\(AppModel.scopeName(m.stepScope))用到所选的每一张（⌘ 或 ⇧ 点胶片条选的）" : "把这一张的\(AppModel.scopeName(m.stepScope))用到本卷每一张；⌘ 或 ⇧ 点胶片条多选几张时，只用到所选的")
-              + (m.convertStep == .grade ? "。只同步调色：各张的片基、画面范围和去漏光不动" : "。只同步去色罩：各张的调色不动，方向、画面范围和去漏光保留"))
+            .help((m.multiSelected ? "把这一张的\(AppModel.scopeName(rightAt.scope))用到所选的每一张（⌘ 或 ⇧ 点胶片条选的）" : "把这一张的\(AppModel.scopeName(rightAt.scope))用到本卷每一张；⌘ 或 ⇧ 点胶片条多选几张时，只用到所选的")
+              + (rightAt.step == .grade ? "。只同步调色：各张的片基、画面范围和去漏光不动" : "。只同步去色罩：各张的调色不动，方向、画面范围和去漏光保留"))
             .disabled(frameControlsOff)
           // Lightroom's 同步设置 dialog: the settings to sync ticked one by one.
           Button { m.choosingSync = true } label: { Image(systemName: "checklist").frame(height: 16) }
@@ -1318,7 +1431,7 @@ struct ContentView: View {
           ForEach(0..<4, id: \.self) { edge in cropStepper(edge, crop: crop) }
           Button("还原范围") { m.resetCrop() }.font(.system(size: 11))
         }
-        if m.page != .capture { regionRow }
+        if panelsAt.page != .capture { regionRow }
       }
     }
   }
@@ -1802,7 +1915,7 @@ struct ContentView: View {
       VStack(spacing: 0) {
         // Ticking frames for a batch belongs to capturing; elsewhere the strip's menu and the 画面
         // menu tick them, and unticked frames lie dimmed.
-        if m.page == .capture { tickRow }
+        if panelsAt.page == .capture { tickRow }
         stripScroller(cell)
       }
     }
@@ -1894,7 +2007,7 @@ struct ContentView: View {
                 // Exported as it is now, changed since, or on its way out: in ②, where frames are exported.
                 // Exporting is ③'s: its marks there, not over ②'s work.
                 .overlay(alignment: .topTrailing) {
-                  if m.page == .convert && m.convertStep == .grade { ExportMarkView(mark: m.exportMark(f), note: m.exportNote(f)).padding(3) }
+                  if panelsAt.page == .convert && panelsAt.step == .grade { ExportMarkView(mark: m.exportMark(f), note: m.exportNote(f)).padding(3) }
                 }
                 // Lightroom's marks: the colour label, the stars, the flag.
                 .overlay(alignment: .bottomLeading) { FrameMarks(frame: f).padding(3) }
@@ -1910,10 +2023,12 @@ struct ContentView: View {
                 }
                 // Repaired in 去漏光: ③ grades the repaired picture.
                 .overlay(alignment: .topLeading) {
-                  if m.page != .capture, f.adjustments.leakFix != nil { LeakRepairMark().padding(3) }
-                  else if m.page != .capture, m.leakJobs[f.id] != nil { LeakRepairMark(applied: false).padding(3) }
+                  if panelsAt.page != .capture, f.adjustments.leakFix != nil { LeakRepairMark().padding(3) }
+                  else if panelsAt.page != .capture, m.leakJobs[f.id] != nil { LeakRepairMark(applied: false).padding(3) }
                 }
                 .accessibilityValue(f.enabled ? "已勾选" : "未勾选")
+                // Stayed on, its picture made ahead: a click shows it at once.
+                .onHover { inside in m.stripHover(f.id, inside: inside) }
                 .overlay(
                   // The frame shown, and those chosen with it (⌘ / ⇧) fainter.
                   Rectangle().stroke(

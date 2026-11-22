@@ -68,6 +68,8 @@ extension FilmCanvasView {
     case .close:
       guard model.singleView, let id = model.selectedID else { return }
       kind = .close(id: id, face: model.displayed, faceRect: imageRect)
+      // The panels coming or going with the table wait for the frame to have flown back.
+      model.canvasSettlesAt = max(model.canvasSettlesAt, CACurrentMediaTime() + (Self.stillMotion ? 0.2 : 0.5))
     case .edit(let entering):
       // Zoomed in past the canvas, the frame settles from no place of its own.
       guard model.singleView, !entering || bounds.contains(imageRect.insetBy(dx: 1, dy: 1)) else { return }
@@ -493,7 +495,9 @@ extension FilmCanvasView {
   /// contact sheet for another pushes in.
   func transitionPicture(_ picture: CGImage, play: Bool) {
     guard let model, let layer else { return }
-    let look = [model.showsNegative ? 1 : 0, model.showsOriginal ? 1 : 0]
+    // ②'s frames de-masked and ③'s graded are other looks too: the table's print of one cross-fades
+    // into the other's with the panels, where it was cut to.
+    let look = [model.showsNegative ? 1 : 0, model.showsOriginal ? 1 : 0, model.showsDemasked ? 1 : 0]
     let now = (id: model.singleView ? model.selectedID : nil, look: look, size: CGSize(width: picture.width, height: picture.height))
     defer { drawnSingle = now }
     let interim = interimShown
@@ -503,6 +507,7 @@ extension FilmCanvasView {
     move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     if model.singleView, let id = now.id, let was = last.id, id != was, let slide = frameMove(from: was, to: id) {
       layer.add(slide, forKey: "picture")
+      model.canvasSettlesAt = CACurrentMediaTime() + slide.duration
       return
     } else if model.singleView, let id = now.id, interim == id, last.id == id, last.look == now.look {
       // The frame's own picture over the film strip's that stood in for it: the detail comes up.
@@ -524,6 +529,7 @@ extension FilmCanvasView {
       return
     }
     layer.add(move, forKey: "picture")
+    model.canvasSettlesAt = CACurrentMediaTime() + move.duration
   }
 
   /// One frame for another in the single view: sliding in from the side it lies on; flipped

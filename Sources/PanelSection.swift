@@ -45,23 +45,29 @@ struct PanelSection<Accessory: View, Content: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: level == .section ? 10 : 7) {
       HStack(spacing: 6) {
-        Button {
-          withAnimation(.snappy(duration: 0.22)) { open.toggle() }
-        } label: {
-          HStack(spacing: 6) {
-            Image(systemName: "chevron.right")
-              .font(.system(size: level == .section ? 10 : 9, weight: .semibold))
-              .foregroundStyle(.secondary)
-              .rotationEffect(.degrees(shown ? 90 : 0))
-              .frame(width: 10)
-            if let symbol { Image(systemName: symbol).foregroundStyle(Hardware.amberText) }
-            Text(title).font(.system(size: level == .section ? 13 : 11, weight: level == .section ? .semibold : .medium))
-              .lineLimit(1)
-          }.contentShape(Rectangle())
+        // Clicked, it folds or opens; held and dragged, the section moves (`movable`). A tap rather
+        // than a button, as the film strip's frames are, so a drag begun on the title is the
+        // section's, where a button kept the mouse to itself.
+        HStack(spacing: 6) {
+          Image(systemName: "chevron.right")
+            .font(.system(size: level == .section ? 10 : 9, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .rotationEffect(.degrees(shown ? 90 : 0))
+            .frame(width: 10)
+          if let symbol { Image(systemName: symbol).foregroundStyle(Hardware.amberText) }
+          Text(title).font(.system(size: level == .section ? 13 : 11, weight: level == .section ? .semibold : .medium))
+            .lineLimit(1)
         }
-        .buttonStyle(.plain).disabled(forced)
-        .help(shown ? "收起" : "展开")
+        .contentShape(Rectangle())
+        .onTapGesture {
+          guard !forced else { return }
+          withAnimation(.snappy(duration: 0.22)) { open.toggle() }
+        }
+        .help(movable == nil ? (shown ? "收起" : "展开") : (shown ? "收起" : "展开") + "；按住标题拖动，把「\(title)」排到这一栏的别处")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(title).accessibilityValue(shown ? "已展开" : "已收起")
+        .accessibilityAction { if !forced { withAnimation(.snappy(duration: 0.22)) { open.toggle() } } }
         Spacer(minLength: 6)
         if let reset {
           Button(action: reset) {
@@ -73,19 +79,19 @@ struct PanelSection<Accessory: View, Content: View>: View {
         accessory
         if let info { InfoButton(text: info, about: title) }
       }
-      // Its place in the column: a grip in the margin to drag it by, and a menu on the title row.
+      // Its place in the column: the whole title row held and dragged (its switches, ↺ and ⓘ
+      // keep their clicks), a grip in the margin showing it can be, and a menu on the title row.
+      // The grip alone was the handle once: 14 points at the inspector's edge, where a press
+      // took the column's width instead, and it went as the pointer left the row to reach it.
+      .modifier(SectionDragging(arranger: movable, key: key))
       .overlay(alignment: .leading) {
-        if let arranger = movable {
+        if movable != nil {
           Image(systemName: "line.3.horizontal")
             .font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
-            .frame(width: 14, height: 20).contentShape(Rectangle())
-            .offset(x: -16)
+            .frame(width: 12, height: 20)
+            .offset(x: -14)
             .opacity(hovering ? 1 : 0)
-            .onDrag {
-              SectionArranger.dragging = (arranger.column, key)
-              return NSItemProvider(object: key as NSString)
-            }
-            .help("拖动，把「\(title)」排到这一栏的别处；右键标题可以上移、下移或恢复默认顺序")
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
       }
@@ -143,5 +149,22 @@ extension PanelSection where Accessory == EmptyView {
     level: Level = .section, reset: (() -> Void)? = nil, @ViewBuilder content: () -> Content
   ) {
     self.init(title, key: key, open: open, info: info, symbol: symbol, forced: forced, level: level, reset: reset, accessory: { EmptyView() }, content: content)
+  }
+}
+
+/// A section's title row held and dragged, in a column that can be arranged; elsewhere it is not
+/// dragged at all.
+private struct SectionDragging: ViewModifier {
+  let arranger: SectionArranger?
+  let key: String
+  func body(content: Content) -> some View {
+    if let arranger {
+      content.contentShape(Rectangle()).onDrag {
+        SectionArranger.dragging = (arranger.column, key)
+        return NSItemProvider(object: key as NSString)
+      }
+    } else {
+      content
+    }
   }
 }
