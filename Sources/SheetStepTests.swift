@@ -59,5 +59,26 @@ enum SheetStepTests {
     let gradeAtOnce = !model.rendering && model.displayed === gradePage
     try check(demaskPage != nil && gradePage != nil && demaskPage !== gradePage && backAtOnce && gradeAtOnce,
       "on the contact sheet ② ↔ ③ shows each step's page as soon as the step is taken, laid out once and kept")
+    // On the canvas the pages cross-fade in the turn after the step's, the one the side panels
+    // follow in, on the picture's own layer: the table can glide to its new place meanwhile.
+    guard let demaskShown = demaskPage else { return }
+    let canvas = FilmCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+    let window = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = canvas
+    canvas.model = model
+    canvas.display()
+    let gradeContents = canvas.pictureLayer.contents as AnyObject?
+    canvas.layer?.removeAllAnimations()
+    model.station = .demask
+    let askedAt = CACurrentMediaTime()
+    canvas.display()
+    let held = canvas.holdingPicture && (canvas.pictureLayer.contents as AnyObject?) === gradeContents
+      && canvas.layer?.animation(forKey: kCATransition) == nil && model.canvasSettlesAt < askedAt
+    RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+    canvas.display()
+    let faded = !canvas.holdingPicture && canvas.pictureLayer.animation(forKey: "picture.fade") != nil
+      && (canvas.pictureLayer.contents as AnyObject?) === ScreenCopy.of(demaskShown)
+    try check(gradeContents != nil && held && faded,
+      "② ↔ ③ on the sheet: the old page stays a turn, then the two cross-fade on the picture's layer, the panels not kept waiting")
   }
 }

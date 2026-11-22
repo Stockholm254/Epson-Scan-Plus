@@ -513,6 +513,13 @@ extension FilmCanvasView {
       // The frame's own picture over the film strip's that stood in for it: the detail comes up.
       move.type = .fade
       move.duration = 0.2
+    } else if !model.singleView, last.id == nil, now.id == nil, last.look != now.look, !Self.stillMotion {
+      // ②'s table for ③'s, or back: the side panels go or come with it (③'s sheet is looked at
+      // alone) and the table glides to its new place. The pictures cross-fade on the picture's
+      // own layer in the turn the panels change, so the two are one motion; the table
+      // cross-faded first and glided after looked like two steps.
+      holdPicture()
+      return
     } else if last.id == now.id, last.look != now.look {
       move.type = .fade
       move.duration = 0.25

@@ -178,7 +178,17 @@ final class FilmCanvasView: NSView {
       return
     }
     let shown = ScreenCopy.of(p.image)
-    if (pictureLayer.contents as AnyObject?) !== shown { pictureLayer.contents = shown }
+    if !holdingPicture, (pictureLayer.contents as AnyObject?) !== shown {
+      if let from = fadeFrom {
+        let fade = CABasicAnimation(keyPath: "contents")
+        fade.fromValue = from
+        fade.duration = Self.glideDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pictureLayer.add(fade, forKey: "picture.fade")
+      }
+      heldFrom = nil
+      pictureLayer.contents = shown
+    }
     if pictureLayer.frame != p.rect {
       // The canvas resized by the panels coming or going (`gliding`): the picture moves to its
       // new place, rather than jumping there under the window's cross-fade.
@@ -243,6 +253,29 @@ final class FilmCanvasView: NSView {
     marksBack = back
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: back)
   }
+  /// A table's picture for another look (`holdPicture`): the old one stays on the picture's layer
+  /// to the run loop's next turn, in which the panels follow the step (`ContentView.follow`), and
+  /// is then cross-faded from (`fadeFrom`) as the table glides to where the panels leave it.
+  private(set) var holdingPicture = false
+  /// The picture to cross-fade from, while the next picture placed is the one it was held for.
+  private var heldFrom: (contents: Any, until: CFTimeInterval)?
+  private var fadeFrom: Any? {
+    guard let h = heldFrom, CACurrentMediaTime() < h.until else { return nil }
+    return h.contents
+  }
+  func holdPicture() {
+    guard !holdingPicture, let held = pictureLayer.contents else { return }
+    holdingPicture = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.holdingPicture else { return }
+      self.holdingPicture = false
+      // Placed in this turn's drawing, laid out for the panels as they now follow; a picture
+      // placed much later (none drawn meanwhile) is cut to.
+      self.heldFrom = (held, CACurrentMediaTime() + 0.4)
+      self.needsDisplay = true
+    }
+  }
+  static let glideDuration = 0.28
   static func glide(_ l: CALayer, to rect: CGRect, shift: CGPoint = .zero) {
     let from = l.presentation() ?? l
     let position = CGPoint(x: from.position.x + shift.x, y: from.position.y + shift.y), bounds = from.bounds
@@ -250,7 +283,7 @@ final class FilmCanvasView: NSView {
     for (key, value) in [("position", NSValue(point: position)), ("bounds", NSValue(rect: bounds))] {
       let a = CABasicAnimation(keyPath: key)
       a.fromValue = value
-      a.duration = 0.28
+      a.duration = glideDuration
       a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       l.add(a, forKey: "glide." + key)
     }
