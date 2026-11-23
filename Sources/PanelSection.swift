@@ -83,7 +83,7 @@ struct PanelSection<Accessory: View, Content: View>: View {
       // keep their clicks), a grip in the margin showing it can be, and a menu on the title row.
       // The grip alone was the handle once: 14 points at the inspector's edge, where a press
       // took the column's width instead, and it went as the pointer left the row to reach it.
-      .modifier(SectionDragging(arranger: movable, key: key))
+      .modifier(SectionDragging(arranger: movable, key: key, title: title, symbol: symbol))
       .overlay(alignment: .leading) {
         if movable != nil {
           Image(systemName: "line.3.horizontal")
@@ -153,18 +153,41 @@ extension PanelSection where Accessory == EmptyView {
 }
 
 /// A section's title row held and dragged, in a column that can be arranged; elsewhere it is not
-/// dragged at all.
+/// dragged at all. Under the pointer goes the section's name on a card (`SectionDragCard`); in
+/// the column a line shows where it will go (`ArrangedColumn`).
 private struct SectionDragging: ViewModifier {
   let arranger: SectionArranger?
   let key: String
+  let title: String
+  let symbol: String?
   func body(content: Content) -> some View {
     if let arranger {
       content.contentShape(Rectangle()).onDrag {
         SectionArranger.dragging = (arranger.column, key)
         return NSItemProvider(object: key as NSString)
+      } preview: {
+        SectionDragCard(title: title, symbol: symbol)
       }
     } else {
       content
     }
+  }
+}
+
+/// What a section dragged shows under the pointer: its name on a small card edged in the accent
+/// colour, with the grip, rather than its whole title row with switches, ↺ and ⓘ.
+struct SectionDragCard: View {
+  let title: String
+  var symbol: String?
+  var body: some View {
+    HStack(spacing: 7) {
+      Image(systemName: "line.3.horizontal").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+      if let symbol { Image(systemName: symbol).foregroundStyle(Hardware.amberText) }
+      Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+    }
+    .padding(.horizontal, 12).padding(.vertical, 7)
+    .frame(minWidth: 150, alignment: .leading)
+    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
+    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Hardware.accent.opacity(0.85), lineWidth: 1.5))
   }
 }
