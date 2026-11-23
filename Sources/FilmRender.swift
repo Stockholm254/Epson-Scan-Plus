@@ -18,7 +18,7 @@ enum FilmRender {
   }
   private static var done = [Key: NSImage]()
   private static let lock = NSLock()
-  private static let queue = DispatchQueue(label: "local.epscan.film-render", qos: .userInitiated)
+  private static let queue = DispatchQueue(label: "local.epscan.film-render", qos: .userInitiated, autoreleaseFrequency: .workItem)
   private static var renderer: SCNRenderer?
 
   /// The picture, from those made, or made on the render queue and handed back on the main thread.

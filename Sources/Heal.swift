@@ -588,6 +588,12 @@ final class HealProgress {
     states.insert(state, at: 0)
     if states.count > 2 { states.removeLast(states.count - 2) }
   }
+  /// All but the newest `count` let go (`AppModel.relieveMemory`).
+  func trim(to count: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    if states.count > count { states.removeLast(states.count - count) }
+  }
   /// All let go (the self-test's, between checks).
   func clear() {
     lock.lock()

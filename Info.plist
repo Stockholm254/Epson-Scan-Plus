@@ -14,4 +14,7 @@
 <key>NSHighResolutionCapable</key><true/>
 <key>NSCameraUsageDescription</key><string>Film Through 需要访问连接的扫描仪来预览和扫描胶片。</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
+<!-- Big blocks let go are given back to the system at once: on macOS 27 malloc kept every one
+     (frames read, pictures made) for reuse without limit, 400 MB to 1.5 GB of a roll's work. -->
+<key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>
 </dict></plist>

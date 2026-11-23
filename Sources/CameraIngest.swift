@@ -6,7 +6,7 @@ import Foundation
 /// when the open one is not the camera's), into its `Captures` folder, and a RAW is decoded into a
 /// linear 16-bit TIFF in `Decoded`, which the conversion reads as it reads a linear scan.
 extension AppModel {
-  static let captureQueue = DispatchQueue(label: "epscan.capture", qos: .userInitiated)
+  static let captureQueue = DispatchQueue(label: "epscan.capture", qos: .userInitiated, autoreleaseFrequency: .workItem)
   static let rawExtensions: Set<String> = ["arw", "arq", "dng", "srf", "sr2"]
 
   /// A picture the camera has just sent.

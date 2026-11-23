@@ -1992,8 +1992,8 @@ struct ContentView: View {
                   Rectangle().fill(Color.black.opacity(0.55))
                   // A frame not ticked for scanning and export lies dimmed; the one shown has the border.
                   Group {
-                    // Module ① shows the raw pictures, ② the converted ones.
-                    if let cg = m.showsOriginal ? m.rawThumbnails[f.id] : m.showsDemasked ? m.demaskThumbnails[f.id] ?? m.thumbnails[f.id] : m.thumbnails[f.id] {
+                    // Module ① shows the raw pictures, ② the converted ones; small (`stripThumbnails`).
+                    if let cg = m.showsOriginal ? m.rawThumbnails[f.id] : m.showsDemasked ? m.demaskThumbnails[f.id] ?? m.stripThumbnails[f.id] : m.stripThumbnails[f.id] {
                       Image(decorative: cg, scale: 1).resizable().aspectRatio(contentMode: .fit)
                         .padding(2)
                     } else {

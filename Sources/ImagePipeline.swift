@@ -2029,6 +2029,12 @@ final class OverviewCache {
     kept.insert((url, image, [:]), at: 0)
     if kept.count > Self.size { kept.removeLast(kept.count - Self.size) }
   }
+  /// All but the newest `count` let go (`AppModel.relieveMemory`).
+  func trim(to count: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    if kept.count > count { kept.removeLast(kept.count - count) }
+  }
   func image(_ url: URL, maxDimension: Int? = nil) throws -> CGImage {
     lock.lock()
     defer { lock.unlock() }

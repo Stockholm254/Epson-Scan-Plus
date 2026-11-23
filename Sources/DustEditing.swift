@@ -218,4 +218,10 @@ final class DustKept {
     kept.insert((key, image), at: 0)
     if kept.count > 4 { kept.removeLast(kept.count - 4) }
   }
+  /// All but the newest `count` let go (`AppModel.relieveMemory`).
+  func trim(to count: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    if kept.count > count { kept.removeLast(kept.count - count) }
+  }
 }

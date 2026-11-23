@@ -540,7 +540,8 @@ extension ContentView {
       // As wide as the panel, as tall as the sheet's shape asks, within reason.
       let sheetAspect = SheetPreview.aspect(ticked, thumbnails: m.thumbnails, layout: m.preferences.sheet)
       let sheetFilm = m.preferences.sheet.showsFilm ? m.sheetFilm : nil
-      SheetPreview(frames: ticked, thumbnails: m.thumbnails, layout: m.preferences.sheet, film: sheetFilm)
+      // The strip's small copies: the panel's sheet is some 300 points wide.
+      SheetPreview(frames: ticked, thumbnails: m.stripThumbnails, layout: m.preferences.sheet, film: sheetFilm)
         .aspectRatio(max(0.9, sheetAspect), contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: 240)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: m.preferences.sheet)

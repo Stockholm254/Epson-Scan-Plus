@@ -12,7 +12,7 @@ import SwiftUI
 enum CopyStandRender {
   private static var done = [String: NSImage]()
   private static let lock = NSLock()
-  private static let queue = DispatchQueue(label: "local.epscan.copystand-render", qos: .userInitiated)
+  private static let queue = DispatchQueue(label: "local.epscan.copystand-render", qos: .userInitiated, autoreleaseFrequency: .workItem)
   private static var renderer: SCNRenderer?
 
   static func image(points: CGSize, scale: CGFloat, completion: @escaping (NSImage?) -> Void) {
