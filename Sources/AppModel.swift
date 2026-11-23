@@ -778,6 +778,19 @@ final class AppModel: ObservableObject {
   @Published var showShortcuts = false
   /// Keeps a copy in Applications up to date; started with the app.
   lazy var updater = Updater(preferences: preferences)
+  /// A newer version found at launch: the update window opened once nothing else is up in
+  /// `windows` (a sheet, an alert, a modal panel would keep it out), looked at again `every` second
+  /// while something is, `tries` times. Not over a window already showing it.
+  func announceUpdate(windows: @escaping () -> [NSWindow] = { NSApp.windows }, every: TimeInterval = 1, tries: Int = 300) {
+    guard !showUpdates else { return }
+    let shown = windows().filter { $0.isVisible && $0.sheetParent == nil }
+    let free = !shown.isEmpty && shown.allSatisfy { $0.attachedSheet == nil } && NSApplication.shared.modalWindow == nil && errorText == nil
+    if free { showUpdates = true; return }
+    guard tries > 1 else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + every) { [weak self] in
+      self?.announceUpdate(windows: windows, every: every, tries: tries - 1)
+    }
+  }
   /// What the window observes: the model's changes, fewer while a slider is dragged.
   lazy var windowGate = WindowGate(self)
   /// When the frame's settings were changed last and the time before (`change`).
@@ -1247,6 +1260,7 @@ final class AppModel: ObservableObject {
   func start() {
     scanner.start()
     updateMCP()
+    updater.onLaunchFind = { [weak self] _ in self?.announceUpdate() }
     updater.start()
   }
 

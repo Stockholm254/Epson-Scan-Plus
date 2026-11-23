@@ -73,7 +73,7 @@ bash release.sh
 **装好的 App 怎么更新**（`Sources/Updater.swift`）：
 
 - **哪一份会更新**：只有放在 `/Applications` 或 `~/Applications`、而且能被替换的那一份。
-- **检查**：打开约 5 秒后和之后每六小时读一次更新列表，取比自己构建号新、而且这台系统能运行的最新版本。
+- **检查**：每次打开约 1.5 秒后和之后每六小时读一次更新列表，取比自己构建号新、而且这台系统能运行的最新版本。打开时这一次找到新版本，就弹出「更新」窗口（`Updater.onLaunchFind` → `AppModel.announceUpdate`）：窗口上有别的表单、提示或对话框时，等它们关掉再弹（每秒看一次，最多五分钟）。之后每六小时的检查和「检查更新…」不弹，只在状态栏显示。上次没换上的版本也弹，窗口里写着原因。
 - **核对**：下载后核对大小、SHA-256、Ed25519 签名（签名覆盖 App 标识、版本、构建号、校验值和最低系统）、包里 App 的标识和版本，以及 `codesign --verify --deep --strict`。
 - **替换**：App 退出后，一个独立的脚本把旧版本移到 `~/Library/Application Support/epscan/旧版/Film Through <版本> (<构建号>).app`，再把新版本放回原处。新版本放不进去时，把旧版本放回去。日志在 `~/Library/Application Support/epscan/Updates/install.log`。
   - 结果写在同一目录的 `install-result` 里。没换上的那个版本，下次打开时只显示原因，不再自动下载；在「检查更新…」里点检查会再试。

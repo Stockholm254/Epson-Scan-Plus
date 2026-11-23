@@ -2,9 +2,9 @@ import AppKit
 import CryptoKit
 import Foundation
 
-/// Keeps a copy in Applications up to date from the update feed. It looks at the feed a few
-/// seconds after launch and every six hours; a newer version is fetched (on its own, unless that
-/// is turned off), checked against the release key, its checksum and its code signature, and put
+/// Keeps a copy in Applications up to date from the update feed. It looks at the feed just after
+/// launch, where a newer version opens the update window (`onLaunchFind`), and every six hours; a
+/// newer version is fetched (on its own, unless that is turned off), checked against the release key, its checksum and its code signature, and put
 /// in place of this copy when the app quits, or at once with the app reopened. The copy replaced
 /// is kept in `parkRoot`, the newest five. Copies elsewhere (trials, the disk image) never update.
 final class Updater: ObservableObject {
@@ -39,6 +39,11 @@ final class Updater: ObservableObject {
   private var staged: URL?
   private var timer: Timer?
   private var launched = false
+  /// A newer version found by the look at launch, not the later ones or one asked for: the app
+  /// opens the update window, so a new version is seen at every launch until it is in.
+  var onLaunchFind: ((UpdateRelease) -> Void)?
+  /// How long after launch it looks: soon, the window up but before work has begun.
+  static let launchDelay: TimeInterval = 1.5
 
   init(bundle: URL = Bundle.main.bundleURL, feed: URL? = nil, preferences: Preferences? = nil,
     publicKey: String = UpdateFeed.publicKey, support: URL = Updater.supportRoot)
@@ -143,7 +148,7 @@ final class Updater: ObservableObject {
       try? FileManager.default.removeItem(at: dir)
     }
     Self.prune(parkRoot, keep: Self.keptVersions) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.check() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.launchDelay) { self.check(announcing: true) }
     timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.check() }
   }
   /// Not while it is looking, fetching or has a version waiting.
@@ -154,25 +159,28 @@ final class Updater: ObservableObject {
     }
   }
   /// Looks at the feed. A version the installer could not put in is not fetched again on its own,
-  /// only when asked (`manual`), so a refused update does not repeat at every quit.
-  func check(manual: Bool = false) {
+  /// only when asked (`manual`), so a refused update does not repeat at every quit. `announcing`:
+  /// the look at launch, whose newer version is shown (`onLaunchFind`).
+  func check(manual: Bool = false, announcing: Bool = false) {
     guard updatesItself, canCheck else { return }
     phase = .checking
     queue.async {
       let found = Result { try self.newest() }
       DispatchQueue.main.async {
         switch found {
-        case .success(let r): self.offer(r, manual: manual)
+        case .success(let r): self.offer(r, manual: manual, announcing: announcing)
         case .failure(let error): self.phase = .failed(error.localizedDescription)
         }
       }
     }
   }
-  func offer(_ release: UpdateRelease?, manual: Bool) {
+  func offer(_ release: UpdateRelease?, manual: Bool, announcing: Bool = false) {
     guard let release else {
       phase = .upToDate(Date())
       return
     }
+    // Shown either way: one the installer could not put in is still newer than this copy.
+    defer { if announcing { onLaunchFind?(release) } }
     if !manual, let last = lastInstall, last.build == release.build, let failure = last.failure {
       phase = .failed("上次没能换上 \(release.version)：\(failure)。可以在「检查更新…」里再试，或用磁盘映像手动安装。")
       return

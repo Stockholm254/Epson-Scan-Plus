@@ -263,7 +263,7 @@ k = ln(绿亮 ÷ 绿暗) ÷ ln(这个通道亮 ÷ 这个通道暗)
 
 - **要求**：Apple 芯片的 Mac，macOS 26 或更新；扫描用 Epson Perfection V800 / V850，翻拍用 Sony A7R IV（可选）。
 - **安装**：打开 `Film-Through-<版本>.dmg`，把 App 拖进「应用程序」。
-- **更新**：App 自己检查更新，下载并核对签名，退出时换上；旧版本留在 `~/Library/Application Support/epscan/旧版/`。
+- **更新**：App 每次打开时检查更新，有新版本就弹窗告诉你，下载并核对签名，退出时换上（也可以在窗口里点「现在更新并重新打开」）；旧版本留在 `~/Library/Application Support/epscan/旧版/`。
 
 ## 快速开始
 

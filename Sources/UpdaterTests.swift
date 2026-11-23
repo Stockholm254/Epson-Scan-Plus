@@ -142,6 +142,29 @@ enum UpdaterTests {
     try check(openedPath == swapped.path && attempts == 3,
       "after the swap the new version is opened even if the first tries are refused (opened on try \(attempts))")
 
+    // At launch a newer version opens the update window, one the installer could not put in last
+    // time too; nothing new, the six-hourly look or one asked for (its window already open) do not.
+    let launchSupport = root.appendingPathComponent("Support-launch", isDirectory: true)
+    var announced = [Int]()
+    func launching() -> Updater {
+      let u = Updater(bundle: installed, feed: feedURL, publicKey: key.publicKey.rawRepresentation.base64EncodedString(), support: launchSupport)
+      u.onLaunchFind = { announced.append($0.build) }
+      return u
+    }
+    launching().offer(next, manual: false, announcing: true)
+    let atLaunch = announced
+    launching().offer(nil, manual: false, announcing: true)
+    launching().offer(next, manual: false)
+    launching().offer(next, manual: true)
+    let afterOthers = announced
+    try FileManager.default.createDirectory(at: launchSupport.appendingPathComponent("Updates"), withIntermediateDirectories: true)
+    try "26 旧版本挪不开".write(to: launchSupport.appendingPathComponent("Updates/install-result"), atomically: true, encoding: .utf8)
+    let notPutIn = launching()
+    notPutIn.offer(next, manual: false, announcing: true)
+    try check(atLaunch == [26] && afterOthers == [26] && announced == [26, 26]
+      && { if case .failed = notPutIn.phase { return true }; return false }() && Updater.launchDelay < 5,
+      "at launch a newer version opens the update window, also one not put in last time; nothing new, the later looks and 检查更新 do not")
+
     // Only copies in Applications update; old kept copies past five go.
     let home = FileManager.default.homeDirectoryForCurrentUser
     try check(!Updater.updatesItself(home.appendingPathComponent("Documents/Epson-Scan-plus-试用/Epson Scan plus.app"))
@@ -197,5 +220,27 @@ enum UpdaterTests {
     var quitAtOnce = false
     Updater.quitOnceSheetsClose(windows: { [] }) { quitAtOnce = true }
     try check(quitAtOnce, "with no sheet up the quit is asked at once")
+
+    // The window found at launch waits for a sheet up in the window (a new project, a table) to go:
+    // SwiftUI would not put a second one up.
+    let model = AppModel(libraryURL: root, preferences: Preferences())
+    let main = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+    main.isReleasedWhenClosed = false
+    main.orderFront(nil)
+    let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    main.beginSheet(other)
+    for _ in 0..<50 where main.attachedSheet == nil { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    model.announceUpdate(windows: { [main] }, every: 0.05, tries: 100)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    let heldBack = main.attachedSheet != nil && !model.showUpdates
+    main.endSheet(other)
+    for _ in 0..<100 where !model.showUpdates { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    let shownAfter = model.showUpdates
+    main.orderOut(nil)
+    let unseen = AppModel(libraryURL: root, preferences: Preferences())
+    unseen.announceUpdate(windows: { [] }, every: 0.02, tries: 3)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+    try check(heldBack && shownAfter && !unseen.showUpdates,
+      "the update window found at launch opens once the sheet up in the window has gone, not while it is, nor with no window")
   }
 }
