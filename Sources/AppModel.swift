@@ -94,6 +94,9 @@ final class AppModel: ObservableObject {
       shownPicture = newValue
       pictureShownAt = Date()
       shownFrameID = nil
+      // The window held while the canvas plays a change of view (`WindowGate.hold(for:)`): the
+      // canvas told itself, as the table's print it waits on comes, rather than after the hold.
+      if windowGate.holding { pictureChanged?() }
     }
   }
   private var shownPicture: CGImage?
@@ -1094,6 +1097,11 @@ final class AppModel: ObservableObject {
       status = "黑白负片没有白平衡：三个通道当一层读，本来就是中性灰"
       return
     }
+    // ③'s crop begun or ended: its picture is made again (the whole frame, or cropped), while the
+    // window's update for the tool (some 160 ms) held the main thread; the picture came some
+    // 250 ms after the key. Now the picture first, cross-fading in, and the window after it.
+    let composes = value == .crop && page == .convert && (value.step ?? convertStep) == .grade && selected != nil
+    if composes != composing { windowGate.deferThisTurn(upTo: 0.4) }
     // A tool of the other step takes the window there, rather than working in a step not its own.
     if page == .convert, let step = value.step, step != convertStep {
       convertStep = step

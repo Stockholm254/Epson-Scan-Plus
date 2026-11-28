@@ -68,8 +68,10 @@ extension FilmCanvasView {
     case .close:
       guard model.singleView, let id = model.selectedID else { return }
       kind = .close(id: id, face: model.displayed, faceRect: imageRect)
-      // The panels coming or going with the table wait for the frame to have flown back.
+      // The panels coming or going with the table wait for the frame to have flown back; the
+      // window's update for the table (some 120 ms) too, which held the close's first frame back.
       model.canvasSettlesAt = max(model.canvasSettlesAt, CACurrentMediaTime() + (Self.stillMotion ? 0.2 : 0.5))
+      model.windowGate.hold(for: Self.stillMotion ? 0.2 : 0.5)
     case .edit(let entering):
       // Zoomed in past the canvas, the frame settles from no place of its own.
       guard model.singleView, !entering || bounds.contains(imageRect.insetBy(dx: 1, dy: 1)) else { return }
@@ -114,6 +116,7 @@ extension FilmCanvasView {
       let to = Self.fitted(turns % 2 != 0 ? CGSize(width: from.height, height: from.width) : from.size, in: fitArea)
       self.change?.started = true
       playOrient(turns: turns, mirror: mirror, from: from, to: to)
+      startsNow()
     case .edit(false, let from):
       self.change?.started = true
       playEdit(entering: false, from: from, to: Self.fitted(from.size, in: fitArea), caught: settlingAt)
@@ -274,7 +277,15 @@ extension FilmCanvasView {
     }
     CATransaction.commit()
     playAhead(cover, for: 0.45)
+    startsNow()
     return true
+  }
+  /// A turn played ahead sent to the screen at once, before the model has changed: the rest of the
+  /// key's turn (the frame's edit, the window's update for it) took some 100 ms, and the picture
+  /// began to turn only after it. The window then waits until the picture has turned.
+  private func startsNow() {
+    CATransaction.flush()
+    model?.windowGate.hold(for: 0.5)
   }
   /// A change played ahead of the new picture gives way to it once both are done.
   private func playAhead(_ cover: CALayer, for duration: TimeInterval) {
@@ -497,9 +508,16 @@ extension FilmCanvasView {
     guard let model, let layer else { return }
     // ②'s frames de-masked and ③'s graded are other looks too: the table's print of one cross-fades
     // into the other's with the panels, where it was cut to.
-    let look = [model.showsNegative ? 1 : 0, model.showsOriginal ? 1 : 0, model.showsDemasked ? 1 : 0]
+    // ③'s crop shows the frame's whole picture, its crop a box on it: in and out, a look too, the
+    // one picture cross-fading into the other rather than cut to.
+    let look = [model.showsNegative ? 1 : 0, model.showsOriginal ? 1 : 0, model.showsDemasked ? 1 : 0, model.composing ? 1 : 0]
     let now = (id: model.singleView ? model.selectedID : nil, look: look, size: CGSize(width: picture.width, height: picture.height))
-    defer { drawnSingle = now }
+    defer {
+      // ③'s crop box waits for the whole picture (`drawOverlays`): drawn as it comes, not with
+      // the window's next update.
+      if drawnSingle?.look.last != now.look.last { overlay.needsDisplay = true }
+      drawnSingle = now
+    }
     let interim = interimShown
     interimShown = nil
     guard play, let last = drawnSingle, opening == nil, change == nil else { return }
@@ -508,6 +526,9 @@ extension FilmCanvasView {
     if model.singleView, let id = now.id, let was = last.id, id != was, let slide = frameMove(from: was, to: id) {
       layer.add(slide, forKey: "picture")
       model.canvasSettlesAt = CACurrentMediaTime() + slide.duration
+      // The panels for the new frame once it has slid in: their update meanwhile (two of some
+      // 60–70 ms, the frame's settings and then its histograms) cost the slide every other frame.
+      model.windowGate.hold(for: slide.duration)
       return
     } else if model.singleView, let id = now.id, interim == id, last.id == id, last.look == now.look {
       // The frame's own picture over the film strip's that stood in for it: the detail comes up.

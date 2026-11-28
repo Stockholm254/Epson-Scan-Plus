@@ -44,6 +44,22 @@ final class WindowGate: ObservableObject {
     queueRelease()
   }
   static let holdStep: CFTimeInterval = 0.4
+  /// Holds the window's updates while the canvas plays a motion of its own (a frame sliding in, the
+  /// picture turning), then lets them through as one: an update of the window, some 60–70 ms with
+  /// ③'s sections open, in the middle of a third of a second's motion cost it every other frame.
+  /// What the canvas plays needs nothing from the window; the panels follow once it has played.
+  func hold(for seconds: CFTimeInterval) {
+    let until = CACurrentMediaTime() + seconds
+    guard until > holdUntil else { return }
+    holdUntil = until
+    holdToken += 1
+    let token = holdToken
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.005) { [weak self] in
+      guard let self, self.holdToken == token, !self.holding else { return }
+      self.flushHeld()
+    }
+  }
+  private var holdToken = 0
   /// The drag let go: the window updated once with all it held.
   func release() {
     holdUntil = 0
@@ -113,6 +129,11 @@ final class WindowGate: ObservableObject {
     deferToken += 1
     guard heldWhileDeferring else { return }
     heldWhileDeferring = false
+    // A motion begun meanwhile (`hold(for:)`) keeps it until the motion has played.
+    if holding {
+      heldWhileHolding = true
+      return
+    }
     send(CACurrentMediaTime())
     // Updated in the run loop's next turn, not after it has waited for something else.
     CFRunLoopWakeUp(CFRunLoopGetMain())

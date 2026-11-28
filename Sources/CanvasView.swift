@@ -979,6 +979,9 @@ final class FilmCanvasView: NSView {
     if interimFace() != nil { return }
     let rect = imageRect
     let sheet = model.onSheetPage
+    // ③'s crop begun, its whole picture still being made: nothing yet, as the box would lie on
+    // the cropped picture still shown (`transitionPicture` notes which one is).
+    if model.composing, drawnSingle?.look.last != 1 { return }
     // ③'s crop under way: the box over the turned picture, nothing else on it.
     if model.composing, let box = composeDraft ?? composeShown() {
       drawComposing(box: box, turning: composeDrag?.hold == .turn || model.straightening)
@@ -2109,6 +2112,10 @@ final class FilmCanvasView: NSView {
   /// single view's surround. Cross-faded, with Reduce Motion.
   func open(_ f: FilmFrame) {
     guard let model, !model.singleView else { return }
+    // The window's update for the single view (some 130 ms, the inspector made for the frame, in
+    // the turn the opening begins) held its first frame back and cost it frames as it flew: the
+    // window follows once the frame has opened. The canvas has its pictures by `pictureChanged`.
+    if !model.previewShowing, !rippleRunning { model.windowGate.hold(for: Self.stillMotion ? 0.2 : 0.5) }
     model.select(f.id)
     guard !model.previewShowing else { return }
     // A new roll's frames come in on the table first, then the view closes in.

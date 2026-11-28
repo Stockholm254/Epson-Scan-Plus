@@ -84,6 +84,11 @@ extension AppModel {
   /// From the film strip, the view switch or a finished preview: the frame selected, and from
   /// the light table shown on its own, the view closing in on it there. Without a canvas, at once.
   func open(_ id: UUID) {
+    // The view to close in on the frame: the window's update for it (the frame chosen here, the
+    // single view) waits until the frame has opened, as the canvas holds it (`FilmCanvasView.open`).
+    if !singleView, !previewShowing, frameOpener != nil, contactFrames.contains(where: { $0.id == id }) {
+      windowGate.hold(for: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.2 : 0.5)
+    }
     select(id)
     guard !singleView, !previewShowing else { return }
     if let frameOpener {
@@ -102,6 +107,9 @@ extension AppModel {
       if !on { viewWillChange?(.close) }
       singleView = on
       refresh()
+      // The window's update waits for the frame to have flown back (`viewWillChange`): the canvas
+      // told now, so that the close plays at once from the table's last print.
+      if !on { pictureChanged?() }
     }
   }
 

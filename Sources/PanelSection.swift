@@ -16,6 +16,10 @@ struct PanelSection<Accessory: View, Content: View>: View {
   /// What it is kept by: whether it is open, and where its column has it.
   let key: String
   @AppStorage private var open: Bool
+  /// Opened or folded by a click, as it shows while the change is kept (`open`) a turn later. A
+  /// change of the kept value alone, made in the click, came to the view without the click's
+  /// animation: the section snapped open or shut. Gone again once the kept value has it.
+  @State private var openNow: Bool?
   /// The column it can be moved in, when it is a section of one that can be arranged.
   @Environment(\.sectionArranger) private var arranger
   @State private var hovering = false
@@ -36,7 +40,14 @@ struct PanelSection<Accessory: View, Content: View>: View {
     self.key = key
     _open = AppStorage(wrappedValue: open, "panelSection." + key)
   }
-  var shown: Bool { open || forced }
+  var shown: Bool { (openNow ?? open) || forced }
+  /// Folds it or opens it, animated; kept the turn after.
+  private func toggle() {
+    guard !forced else { return }
+    let next = !(openNow ?? open)
+    withAnimation(.snappy(duration: 0.22)) { openNow = next }
+    DispatchQueue.main.async { open = next }
+  }
   /// The column's arranger, for a section of the column itself (not a part inside one).
   private var movable: SectionArranger? {
     guard level == .section, let arranger, arranger.column.defaults.contains(key) else { return nil }
@@ -59,15 +70,12 @@ struct PanelSection<Accessory: View, Content: View>: View {
             .lineLimit(1)
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-          guard !forced else { return }
-          withAnimation(.snappy(duration: 0.22)) { open.toggle() }
-        }
+        .onTapGesture { toggle() }
         .help(movable == nil ? (shown ? "收起" : "展开") : (shown ? "收起" : "展开") + "；按住标题拖动，把「\(title)」排到这一栏的别处")
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(title).accessibilityValue(shown ? "已展开" : "已收起")
-        .accessibilityAction { if !forced { withAnimation(.snappy(duration: 0.22)) { open.toggle() } } }
+        .accessibilityAction { toggle() }
         Spacer(minLength: 6)
         if let reset {
           Button(action: reset) {
@@ -112,6 +120,8 @@ struct PanelSection<Accessory: View, Content: View>: View {
       }
       if shown { content.transition(.opacity) }
     }
+    // Kept now, or set elsewhere (the film tab opened on calibrating): the kept value again.
+    .onChange(of: open) { _, _ in openNow = nil }
   }
 }
 

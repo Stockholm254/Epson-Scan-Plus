@@ -118,9 +118,12 @@ struct ContentView: View {
     let now = PanelsAt(page: m.page, step: m.convertStep), focus = sheetFocusNow
     guard now != panelsAt || focus != focusShown else { return }
     let focusing = focus && !focusShown
+    // The library for a module, or back, or 去漏光: the page itself is another, made in this turn
+    // with its panels, the whole window cross-fading from one to the other.
+    let swaps = Self.pageShown(now.page) != Self.pageShown(panelsAt.page)
     // Going, the panels go at once (fading out, they lay over the picture as it glides); coming,
     // or another step's, they fade in.
-    fadeWindow(columns: !focusing) {
+    fadeWindow(columns: !focusing, whole: swaps) {
       if focusing, !focusInspector { inspectorFrozen = panelsAt }
       panelsAt = now
       focusShown = focus
@@ -132,8 +135,19 @@ struct ContentView: View {
   /// thread: the panels made for another step, the inspector and the strip put away or brought
   /// back. Animated by SwiftUI the inspector's slide laid the window out again at every frame,
   /// some 55–115 ms each with ③'s sections, a third of the frames shown.
-  func fadeWindow(columns: Bool = true, _ change: () -> Void) {
-    if let window = m.canvasWindow, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+  func fadeWindow(columns: Bool = true, whole: Bool = false, _ change: () -> Void) {
+    if whole, let window = m.canvasWindow ?? NSApp.keyWindow ?? NSApp.mainWindow, let root = window.contentView?.layer,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    {
+      // One page for another: the whole window cross-fades, by Core Animation. SwiftUI's own
+      // cross-fade of the pages was drawn frame by frame on the main thread, some 20 ms each, at
+      // half the screen's rate, after a turn that changed nothing yet but the switcher.
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = 0.25
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      root.add(fade, forKey: "page")
+    } else if let window = m.canvasWindow, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       // The side columns cross-fade; the canvas's column does not, its picture gliding to where
       // the new layout puts it (a cross-fade of it showed the sheet at both sizes at once).
       m.glidePicture?()
@@ -149,6 +163,15 @@ struct ContentView: View {
     var t = Transaction()
     t.disablesAnimations = true
     withTransaction(t, change)
+  }
+  /// Which page the window's middle shows for a module: the library's, 去漏光's, or the workspace
+  /// (①, ② and ③ alike).
+  static func pageShown(_ page: AppModel.Page) -> Int {
+    switch page {
+    case .library: return 0
+    case .leak: return 1
+    case .capture, .convert: return 2
+    }
   }
   /// Module ②'s sidebar, opened on calibrating the preset: its film tab, the section unfolded.
   func openCalibration() {
@@ -192,23 +215,24 @@ struct ContentView: View {
         .navigationSplitViewColumnWidth(min: Preferences.leftWidths.lowerBound, ideal: m.preferences.leftWidth, max: Preferences.leftWidths.upperBound)
     } detail: {
       VStack(spacing: 0) {
-        // One module over the other as they change, cross-fading, not one under the other.
+        // One module over the other as they change: the page with its panels, the turn after the
+        // switcher's (`panelsAt`), the whole window cross-fading (`fadeWindow(whole:)`).
         ZStack {
-          if m.page == .library {
+          if panelsAt.page == .library {
             LibraryPage(m: m, shelf: m.shelf).transition(.opacity)
-          } else if m.page == .leak {
+          } else if panelsAt.page == .leak {
             LeakPage(m: m, lab: m.leak).transition(.opacity)
           } else {
             workspace.transition(.opacity)
           }
         }
         // A preview just made: kept with the roll open, a new roll, or let go.
-        if m.page != .library, let decision = m.previewDecision {
+        if panelsAt.page != .library, let decision = m.previewDecision {
           PreviewDecisionBar(m: m, decision: decision).transition(.move(edge: .bottom).combined(with: .opacity))
         }
         // The open roll's strip, under the modules that work on it; the library shows every roll.
-        if m.page != .library && !sheetFocus { filmstrip.transition(.move(edge: .bottom).combined(with: .opacity)) }
-        if m.page == .leak, m.leak.busy != nil { LeakStatus(lab: m.leak) }
+        if panelsAt.page != .library && !sheetFocus { filmstrip.transition(.move(edge: .bottom).combined(with: .opacity)) }
+        if panelsAt.page == .leak, m.leak.busy != nil { LeakStatus(lab: m.leak) }
       }
       // The status line floats over the foot of the strip, a pane of glass of its own, rather than
       // taking a row under it: as a row it slid in after nearly every change and out a few seconds
@@ -216,7 +240,7 @@ struct ContentView: View {
       // each step of the slide and caches kept by the canvas's size thrown away (the light table's
       // lag in 0.23.5 was one).
       .overlay(alignment: .bottom) {
-        if m.page != .leak, footerShown {
+        if panelsAt.page != .leak, footerShown {
           footer.glassPane(radius: 14, darken: 0.35)
             .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
             .padding(.horizontal, 14).padding(.bottom, 8)
@@ -226,7 +250,7 @@ struct ContentView: View {
       .animation(Liquid.flow, value: footerShown)
       .animation(Liquid.flow, value: m.previewDecision)
       .inspector(isPresented: inspectorShown) {
-        ZStack { if m.page == .leak { LeakPanel(m: m, lab: m.leak).transition(.opacity) } else { rightPanel.transition(.opacity) } }
+        ZStack { if panelsAt.page == .leak { LeakPanel(m: m, lab: m.leak).transition(.opacity) } else { rightPanel.transition(.opacity) } }
           .inspectorColumnWidth(min: Preferences.rightWidths.lowerBound, ideal: m.preferences.rightWidth, max: Preferences.rightWidths.upperBound + 40)
       }
     }

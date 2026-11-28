@@ -90,6 +90,30 @@ enum WindowGateTests {
     pump(0.2)
     try check(early == 0 && gate.sent - sent == 1, "and, never released, after the time given")
 
+    // A motion of the canvas's own (a frame sliding in, the picture turning): the window waits
+    // until it has played, then updates once; a deferred turn released meanwhile waits with it.
+    pump(0.3)
+    sent = gate.sent
+    gate.deferThisTurn(upTo: 0.3)
+    model.change { $0.exposure = 0.8 }
+    gate.hold(for: 0.25)
+    pump(0.05)
+    gate.releaseDeferred()
+    model.change { $0.exposure = 0.9 }
+    pump(0.12)
+    let duringMotion = gate.sent - sent
+    pump(0.2)
+    try check(duringMotion == 0 && gate.sent - sent == 1 && !gate.holding,
+      "a motion of the canvas holds the window's updates, a deferred turn's too, until it has played, then one (\(duringMotion) during, \(gate.sent - sent) in all)")
+    sent = gate.sent
+    gate.hold(for: 0.3)
+    gate.hold(for: 0.05)
+    model.change { $0.exposure = 1.0 }
+    pump(0.15)
+    let cutShort = gate.sent - sent
+    pump(0.25)
+    try check(cutShort == 0 && gate.sent - sent == 1, "a shorter motion begun during a longer one does not let the window through before the longer has played")
+
     // The light table's curves histograms: worked out off the main thread as a frame is chosen,
     // the window's update waiting for them, the same as worked out the way they were before.
     func pattern(_ seed: Int) -> CGImage {
