@@ -271,5 +271,23 @@ enum GrayPixelTests {
     model.setBalanceMode(.asShot)
     try check(openedAsAuto && !model.offersAsShot && model.frames[2].adjustments.autoWhiteBalance && model.balanceMode == .auto,
       "without any calibration a frame set to 原片 is balanced as 自动, and 原片 is not offered; chosen anyway it is 自动")
+
+    // 自定义 chosen on 自动: the grey the gray pixels found kept as one picked, so the colour stays as
+    // it was (the same analysis) and the menu reads 自定义, ⌘Z back; with none found, the grey picker.
+    model.selectedID = model.frames[0].id
+    model.frames[0].adjustments.autoNeutral = .found(found.reading)
+    (model.frames[0].adjustments.neutralSample, model.frames[0].adjustments.warmth, model.frames[0].adjustments.tint) = (nil, 0, 0)
+    let autoSet = model.frames[0].adjustments, autoMode = model.balanceMode
+    model.setBalanceMode(.custom)
+    let frozen = model.frames[0].adjustments, frozenMode = model.balanceMode
+    let sameColour = ImagePipeline.shared.analyze(mixed, settings: autoSet, profile: plainFilm)
+      == ImagePipeline.shared.analyze(mixed, settings: frozen, profile: plainFilm)
+    edits.undo()
+    let unfrozen = model.frames[0].adjustments == autoSet
+    model.frames[0].adjustments.autoNeutral = Adjustments.AutoNeutral.none
+    model.setBalanceMode(.custom)
+    try check(autoMode == .auto && frozenMode == .custom && frozen.neutralSample == found.reading && frozen.neutralPicked == nil && frozen.autoWhiteBalance
+      && sameColour && unfrozen && model.frames[0].adjustments.neutralSample == nil && model.tool == .neutral,
+      "自定义 chosen on 自动 keeps the grey its gray pixels found as one picked, the colour as it was, ⌘Z back; with none found it opens the grey picker")
   }
 }

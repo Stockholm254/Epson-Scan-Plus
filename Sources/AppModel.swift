@@ -5719,7 +5719,8 @@ final class AppModel: ObservableObject {
   ///   base alone, with a calibrated preset its neutral; a slide its own colour.
   /// - 自动: estimated from the picture (a negative's channels' blacks aligned; a slide's channels
   ///   each stretched from its darkest to its brightest, for a faded or cast slide).
-  /// - 自定义: a grey picked, or 冷暖 / 绿洋红 moved off either.
+  /// - 自定义: a grey picked, or 冷暖 / 绿洋红 moved off either. Chosen from 自动, the gray pixels'
+  ///   grey is kept as one picked, the colour as it was; with none to keep, the grey picker.
   /// 原片 and 自动 set 冷暖 and 绿 / 洋红 to 0 and let a grey go, as Lightroom's menu sets its
   /// temperature and tint; 阴影冷暖 / 阴影色调 and the base stay.
   enum BalanceMode: String, CaseIterable, Identifiable {
@@ -5734,13 +5735,34 @@ final class AppModel: ObservableObject {
   /// 绿 / 洋红's own units, as the balance its 自动, grey or 原片 gives (`ToneAnalysis.balance`, against
   /// 原片's: the calibrated neutral, or none) would read on those sliders. The sliders show this plus
   /// what they add (the user's call, 2026-11-14: 自动 and a grey picked leave them where they put the
-  /// frame, not at 0, so the frames can be compared). Nil for a slide, black and white or a positive,
-  /// and while the frame is not yet analysed.
+  /// frame, not at 0, so the frames can be compared). A slide's the same way, its 自动 or grey being
+  /// each channel's gain on its light (`slideBalanceReading`; until 0.26.16 a slide's read 0 on any
+  /// of them). Nil for black and white or a positive file, and while the frame is not yet analysed.
   var balanceBase: (warmth: Double, tint: Double)? {
     let s = settings
-    guard Self.balancesLayers(s), let a = toneAnalysis else { return nil }
+    guard let a = toneAnalysis else { return nil }
+    if s.isSlide && !s.isMonochrome { return Self.slideBalanceReading(a, exposure: s.exposure) }
+    guard Self.balancesLayers(s) else { return nil }
     let ref = conversionProfile.offsets.map { o in RGB(o.values.map { -$0 }) } ?? .zero
     return Self.balanceReading(a.balance, against: ref, low: a.low, high: a.high)
+  }
+  /// A slide's balance (`a`'s gain and black on each channel's light, 原片 being neither) as 冷暖
+  /// and 绿 / 洋红 would make it from 原片: the light the balance prints as a mid grey (`at`, on the
+  /// screen's scale), printed without the balance, and the shift the sliders add to the print
+  /// (`Kernels.toned`) that brings its three channels back together. A gain multiplies a slide's
+  /// light while the sliders add to its encoded print, so the two meet exactly at that grey only,
+  /// near it elsewhere. The frame's ends as the balance has them, those of 原片 lying close by (both
+  /// print as light as 自动).
+  static func slideBalanceReading(_ a: ToneAnalysis, exposure: Double, at mid: Double = 0.5) -> (warmth: Double, tint: Double) {
+    let span = max(a.high - a.low, 0.000001), scale = pow(2, exposure), encode = 1 / ImagePipeline.slideEncoding
+    let light = a.low + span * pow(mid, 1 / encode) / scale
+    let plain = (0..<3).map { c -> Double in
+      let read = (light - a.balance.values[c]) / max(a.gain.values[c], 0.000001)
+      let t = (read - a.low) / span * scale
+      return (t < 0 ? -1 : 1) * pow(abs(t), encode)
+    }
+    let d = plain.map { mid - $0 }
+    return ((d[0] - d[2]) / 0.24, (d[0] + d[2] - 2 * d[1]) / 0.30)
   }
   /// A balance in log exposure, against `reference`, as 冷暖 and 绿 / 洋红 would shift the print to
   /// make it (`Kernels.toned`: each 1 of 冷暖 takes red up and blue down 0.12 of the print, each 1 of
@@ -5794,7 +5816,24 @@ final class AppModel: ObservableObject {
     let mode = chosen == .asShot && !offersAsShot ? .auto : chosen
     switch mode {
     case .custom:
-      status = "自定义白平衡：取中性灰，或拖冷暖、绿 / 洋红"
+      let s = settings
+      guard balanceMode != .custom else {
+        status = "自定义白平衡：取中性灰，或拖冷暖、绿 / 洋红"
+        return
+      }
+      // 自动 by the gray pixels found: that grey kept as one picked (where, not known), so the
+      // colour and the sliders stay as they are and the menu reads 自定义; it is no longer looked
+      // for again when the picture changes. Not where the roll's one balance stands in for it.
+      let rollBalanced = s.sharedBalance == true && conversionProfile.offsets == nil && !s.isSlide
+      if s.autoWhiteBalance, s.balancesByGrays, !rollBalanced, let grey = s.autoNeutral?.reading {
+        change("白平衡 · 自定义") { ($0.neutralSample, $0.neutralPicked) = (grey, nil) }
+        status = "自定义白平衡：定在自动找到的灰上，之后不再随画面重找 · 可以再取中性灰，或拖冷暖、绿 / 洋红"
+        updateThumbnails()
+        return
+      }
+      // Nothing of its own to keep (原片, or 自动 with no grey found): the grey picker, to set one.
+      useTool(.neutral)
+      status = "自定义白平衡：点画面中应为灰色的地方（N），或拖冷暖、绿 / 洋红"
     case .asShot, .auto:
       let auto = mode == .auto
       let s = settings

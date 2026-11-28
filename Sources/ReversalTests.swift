@@ -276,5 +276,41 @@ enum ReversalTests {
     files.setBalanceMode(.asShot)
     try check(refused && set && (made?.r ?? 1) < 0.9 && (made?.b ?? 1) > 1.1 && mode == .custom && undoneContrast && files.settings.slideContrast == nil,
       "on a slide 阴影中性 after 中性灰 sets each channel's contrast as one edit (自定义), asked first for the light grey; 原片 takes it off")
+
+    // 冷暖 and 绿 / 洋红 read a slide's grey or 自动 against 原片 (until 0.26.16 they read 0 on any of
+    // them): the shift that, made on 原片, brings a mid grey together as the grey does; 原片 reads 0.
+    let film = FilmProfile.builtins[0]
+    let blueish = slide { RGB(r: $0.r * 0.8, g: $0.g, b: $0.b * 1.3) }
+    var byGrey = s
+    byGrey.autoWhiteBalance = true
+    byGrey.neutralSample = RGB(r: 0.18 * 0.8, g: 0.18, b: 0.18 * 1.3)
+    let reading = AppModel.slideBalanceReading(pipe.analyze(blueish, settings: byGrey, profile: film), exposure: 0)
+    let zero = AppModel.slideBalanceReading(pipe.analyze(blueish, settings: s, profile: film), exposure: 0)
+    var moved = s
+    (moved.warmth, moved.tint) = (reading.warmth, reading.tint)
+    let greyByGrey = try shown(blueish, byGrey, patch: 2), greyMoved = try shown(blueish, moved, patch: 2), greyBare = try shown(blueish, s, patch: 2)
+    func offGrey(_ v: RGB) -> Double { max(abs(v.r - v.g), abs(v.b - v.g)) }
+    try check(reading.warmth > 0.3 && abs(zero.warmth) < 1e-9 && abs(zero.tint) < 1e-9 && neutral(greyByGrey)
+      && offGrey(greyMoved) < 0.2 * offGrey(greyBare) && offGrey(greyMoved) < 0.015,
+      String(format: "a slide's grey reads on 冷暖 and 绿 / 洋红 against 原片 (%.2f, %.2f), 原片 0; moved so on 原片 the mid grey comes out grey: ", reading.warmth, reading.tint)
+        + "\(text(greyMoved)) (with the grey \(text(greyByGrey)), 原片 \(text(greyBare)))")
+
+    // 自定义 chosen on 自动: the grey its gray pixels found kept as one picked, the colour and the
+    // reading as they were, ⌘Z back; on 原片, with nothing to keep, the grey picker.
+    files.setBalanceMode(.auto)
+    let on = files.frames.firstIndex { $0.id == files.selectedID }!
+    files.frames[on].adjustments.autoNeutral = .found(lightGrey)
+    let autoSet = files.settings, autoMode = files.balanceMode
+    files.setBalanceMode(.custom)
+    let frozen = files.settings, frozenMode = files.balanceMode
+    let sameColour = pipe.analyze(blueish, settings: autoSet, profile: film) == pipe.analyze(blueish, settings: frozen, profile: film)
+    fileEdits.undo()
+    let unfrozen = files.settings == autoSet
+    files.setBalanceMode(.asShot)
+    let plainSet = files.settings
+    files.setBalanceMode(.custom)
+    try check(autoMode == .auto && frozenMode == .custom && frozen.neutralSample == lightGrey && frozen.neutralPicked == nil && frozen.autoWhiteBalance
+      && sameColour && unfrozen && files.settings == plainSet && files.tool == .neutral,
+      "on a slide 自定义 chosen on 自动 keeps the grey its gray pixels found as one picked, the colour as it was, ⌘Z back; on 原片 it opens the grey picker")
   }
 }
