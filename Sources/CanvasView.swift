@@ -486,6 +486,7 @@ final class FilmCanvasView: NSView {
     overlay.frame = bounds
     clampPan()
     if !loupe.isHidden { loupe.layoutOnTable() }
+    canvasResized()
   }
   override func viewDidEndLiveResize() {
     super.viewDidEndLiveResize()
@@ -893,8 +894,13 @@ final class FilmCanvasView: NSView {
     bounds.fill()
     // The contact sheet lies on a lit light table. Single view keeps a neutral surround, so the
     // bright glass does not skew exposure and colour judgement.
-    let lightTable = model?.singleView != true
+    // A close waiting for the panels to go shows the old view over the single view's surround,
+    // not over the lit table at its new size.
+    let lightTable = model?.singleView != true && !(change.map { $0.hold && !$0.started } ?? false)
     if lightTable { drawLightTable() }
+    // A close under way carries the table's picture on its own layers (`playClose`): the light
+    // table alone under them.
+    if let flight = change, flight.started, flight.tableAt != nil { return }
     guard let model, let cg = shown else {
       // ① with the scanner shows its own empty view, with the preview's key.
       if model?.emptyScannerTable == true { return }
@@ -2055,7 +2061,10 @@ final class FilmCanvasView: NSView {
   private(set) var opening: (cover: CALayer, picture: CALayer, over: CGImage?, grown: Bool)?
   /// A frame flying in or out, the view turning or settling into a crop: layers of it over the
   /// canvas, laid out for its size as it was.
-  var moving: Bool { (opening.map { !$0.grown } ?? false) || change != nil || turningBack != nil }
+  var moving: Bool {
+    // A close waiting for the panels to go (`relayout`) is not under way yet: they go now.
+    (opening.map { !$0.grown } ?? false) || (change.map { $0.relayout == nil } ?? false) || turningBack != nil
+  }
   /// Finishes an opening once the frame's own picture is here, or the table is back; plays any
   /// other change of view once its new picture is.
   func settleOpening() {

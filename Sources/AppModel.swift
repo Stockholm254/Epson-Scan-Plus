@@ -328,6 +328,12 @@ final class AppModel: ObservableObject {
   let curveState = CurveState()
   /// The window the canvas lies in, for a change of the whole window to cross-fade (`ContentView.fadeWindow`).
   weak var canvasWindow: NSWindow?
+  /// A frame flying back into ③'s sheet looked at alone: the window puts the panels away in the
+  /// turn the close begins, not after it (`ContentView`'s sheet focus), so the two are one motion.
+  var panelsAtOnce = false
+  /// Whether going back to the table from this frame shows ③'s sheet on its own, its panels put
+  /// away (as `ContentView.sheetFocusNow` will have it once the single view is left).
+  var focusesSheetOnClose: Bool { page == .convert && convertStep == .grade && !previewShowing && !frames.isEmpty }
   /// The canvas, told its picture is to glide to where the next layout puts it (the panels coming
   /// or going around it), rather than jump.
   var glidePicture: (() -> Void)?
@@ -819,6 +825,9 @@ final class AppModel: ObservableObject {
     }
   }
   private var madeLeak: LeakLab?
+  /// The 去漏光 page if it has been made, without making it: making it reads the saved API key
+  /// from the Keychain (`LeakCredentials.restore`), which may ask the user.
+  var leakIfMade: LeakLab? { madeLeak }
   /// Where 去漏光 keeps its jobs, without making the page for it.
   var leakRoot: URL { madeLeak?.root ?? LeakLab.defaultRoot }
   /// The open roll's frames with a kept 去漏光 job, found when the roll opens and as jobs are

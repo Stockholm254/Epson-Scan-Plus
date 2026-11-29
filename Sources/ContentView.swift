@@ -104,14 +104,14 @@ struct ContentView: View {
     let wait = max(extra, m.canvasSettlesAt - CACurrentMediaTime())
     if wait > 0.01 { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { applyFollow() } } else { DispatchQueue.main.async { applyFollow() } }
   }
-  func applyFollow(waited: Int = 0) {
+  func applyFollow(waited: Int = 0, atOnce: Bool = false) {
     // Another transition of the canvas begun meanwhile (the frame's own picture fading in over
     // the strip's): after it too.
     let left = m.canvasSettlesAt - CACurrentMediaTime()
-    if left > 0.01 && left < 1 { return follow() }
+    if !atOnce, left > 0.01 && left < 1 { return follow() }
     // A frame still flying, its layers laid out for the canvas as it was: until they are gone,
     // up to a second more.
-    if m.canvasMoving?() == true, waited < 20 {
+    if !atOnce, m.canvasMoving?() == true, waited < 20 {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { applyFollow(waited: waited + 1) }
       return
     }
@@ -265,7 +265,15 @@ struct ContentView: View {
     .onChange(of: PanelsAt(page: m.page, step: m.convertStep)) { _, _ in follow() }
     // Into ③'s contact sheet and out of it: the inspector and the strip go and come back, after
     // the frame has flown in or out when the view changed.
-    .onChange(of: sheetFocusNow) { _, _ in follow() }
+    .onChange(of: sheetFocusNow) { _, _ in
+      // A frame flying back into the sheet: the panels go now, with it (`AppModel.panelsAtOnce`).
+      if m.panelsAtOnce {
+        m.panelsAtOnce = false
+        applyFollow(atOnce: true)
+      } else {
+        follow()
+      }
+    }
     .onChange(of: sheetFocus) { _, on in if !on { (focusInspector, focusSidebar, inspectorFrozen) = (false, false, nil) } }
     // No sidebar on the library or ③: no key for one.
     .toolbar(removing: m.page == .library || m.page == .leak ? .sidebarToggle : nil)
@@ -322,7 +330,10 @@ struct ContentView: View {
       if m.page == .leak { m.leak.undoManager = new }
     }
     .onChange(of: m.page) { _, page in
-      if page == .leak { m.leak.undoManager = undoManager } else { m.leak.save() }
+      // Leaving 去漏光, its job saved; another page change leaves it alone. Made just to be saved,
+      // it read the API key from the Keychain at every first change of page, a project opened
+      // from the library too, and the Keychain asked for it each time the app was opened.
+      if page == .leak { m.leak.undoManager = undoManager } else { m.leakIfMade?.save() }
     }
     .onChange(of: m.settingsRequests) { withAnimation(Liquid.flow) { captureSidebar = .all } }
     // From the live view to the pictures taken: the light table comes back, fitted and drawn.

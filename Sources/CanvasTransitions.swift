@@ -29,6 +29,16 @@ struct ViewChangeInFlight {
   /// The frames chosen on the light table that a turn or a mirror changes, each playing in its
   /// own place; none for one frame or the whole roll.
   var cells: [UUID] = []
+  /// Back to ③'s sheet looked at alone, the panels going as the frame flies back: the canvas as
+  /// it was and the frame on it, in the window's coordinates, the close waiting until the canvas
+  /// has the size the panels leave it (`canvasResized`), then flying from there.
+  var relayout: (canvas: CGRect, face: CGRect)?
+  /// The close asked to play once the run loop has committed the canvas's new layout.
+  var armed = false
+  /// A close played while the canvas still grows (the inspector folding away on AppKit's own
+  /// animation, about half a second): where the table lay as it began, its layers following the
+  /// table as the canvas grows (`canvasResized`), so that they land where the table then lies.
+  var tableAt: CGRect?
 }
 
 /// How the canvas animates the model's changes of view. Each one takes the canvas's picture
@@ -64,14 +74,25 @@ extension FilmCanvasView {
     finishChange()
     guard let shot = tableSnapshot() else { return }
     let kind: ViewChangeInFlight.Kind
+    var relayout: (canvas: CGRect, face: CGRect)?
     switch change {
     case .close:
       guard model.singleView, let id = model.selectedID else { return }
       kind = .close(id: id, face: model.displayed, faceRect: imageRect)
-      // The panels coming or going with the table wait for the frame to have flown back; the
-      // window's update for the table (some 120 ms) too, which held the close's first frame back.
-      model.canvasSettlesAt = max(model.canvasSettlesAt, CACurrentMediaTime() + (Self.stillMotion ? 0.2 : 0.5))
-      model.windowGate.hold(for: Self.stillMotion ? 0.2 : 0.5)
+      if model.focusesSheetOnClose {
+        // Back to ③'s sheet, looked at alone: the panels go as the frame flies back, in one
+        // motion. They went once it had flown back, the table then gliding to fill the window:
+        // two motions. The window updates in this turn, the panels with it (`panelsAtOnce`); the
+        // close waits for the canvas's new size (`canvasResized`), the old view kept where it
+        // was on the screen.
+        relayout = (convert(bounds, to: nil), convert(imageRect, to: nil))
+        model.panelsAtOnce = true
+      } else {
+        // The panels coming or going with the table wait for the frame to have flown back; the
+        // window's update for the table (some 120 ms) too, which held the close's first frame back.
+        model.canvasSettlesAt = max(model.canvasSettlesAt, CACurrentMediaTime() + (Self.stillMotion ? 0.2 : 0.5))
+        model.windowGate.hold(for: Self.stillMotion ? 0.2 : 0.5)
+      }
     case .edit(let entering):
       // Zoomed in past the canvas, the frame settles from no place of its own.
       guard model.singleView, !entering || bounds.contains(imageRect.insetBy(dx: 1, dy: 1)) else { return }
@@ -104,6 +125,9 @@ extension FilmCanvasView {
     var hold = false
     if case .orient = kind { hold = true }
     var flight = ViewChangeInFlight(kind: kind, cover: cover, over: model.displayed, turnBefore: turn, hold: hold)
+    // Waiting for the panels to go, the canvas draws nothing round the old view: not the table at
+    // its new size, a moment before it flies in.
+    if relayout != nil { (flight.relayout, flight.hold) = (relayout, true) }
     // Several frames chosen on the light table turn each in its place.
     if case .orient = kind, !model.singleView, model.multiSelected { flight.cells = model.selection.map(\.id) }
     self.change = flight
@@ -126,11 +150,63 @@ extension FilmCanvasView {
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
       if self?.change?.cover === cover, self?.change?.started == false { self?.finishChange() }
     }
+    if relayout != nil {
+      // No window took the panels away in this turn (none shows them, as in the self-test): the
+      // close plays where it is, once the turn is committed.
+      let after = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_100_000) { [weak self] _, _ in
+        guard let self, let model = self.model, self.change?.cover === cover, self.change?.relayout != nil, model.panelsAtOnce else { return }
+        model.panelsAtOnce = false
+        self.change?.relayout = nil
+        self.settleChange()
+        CATransaction.flush()
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), after, .commonModes)
+      // Taken away, and the canvas left as large as it was: the close plays where it is.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+        guard let self, self.change?.cover === cover, self.change?.relayout != nil else { return }
+        self.change?.relayout = nil
+        self.settleChange()
+      }
+    }
+  }
+  /// The canvas laid out at a new size: a close waiting for the size the panels leave it
+  /// (`relayout`) puts the old view back where it was on the screen and flies from there.
+  func canvasResized() {
+    // A close under way while the canvas grows: its layers moved with the table, as one motion.
+    if let flight = change, let from = flight.tableAt, let carried = flight.layers.first, flight.relayout == nil {
+      let to = imageRect, s = from.width > 0 ? to.width / from.width : 1
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      carried.transform = CATransform3DScale(CATransform3DMakeTranslation(to.minX - from.minX * s, to.minY - from.minY * s, 0), s, s, 1)
+      CATransaction.commit()
+      return
+    }
+    guard var flight = change, let r = flight.relayout, case .close(let id, let face, _) = flight.kind else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    flight.cover.frame = convert(r.canvas, from: nil)
+    CATransaction.commit()
+    flight.kind = .close(id: id, face: face, faceRect: convert(r.face, from: nil))
+    let armed = flight.armed
+    flight.armed = true
+    change = flight
+    guard !armed else { return }
+    // Played once the layout this turn makes is on the screen (the sidebar and the inspector may
+    // each resize the canvas in it), in the same turn: the run loop's last observer, after Core
+    // Animation's commit (ordered 2 000 000), its own changes sent at once.
+    let cover = flight.cover
+    let after = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_100_000) { [weak self] _, _ in
+      guard let self, self.change?.cover === cover, self.change?.relayout != nil else { return }
+      self.change?.relayout = nil
+      self.settleChange()
+      CATransaction.flush()
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), after, .commonModes)
   }
 
   /// Plays a change once the model's new picture is here; a change played ahead gives way to it.
   func settleChange() {
-    guard let model, let flight = change else { return }
+    guard let model, let flight = change, flight.relayout == nil else { return }
     if case .close = flight.kind, model.singleView { return }
     var arrived = model.displayed !== flight.over
     // The table turns with its frames: its picture, the overview, may stay the same.
@@ -158,26 +234,37 @@ extension FilmCanvasView {
   /// The view draws back from the frame to the light table: the table, as large as the frame was
   /// shown, shrinks back about it to the whole roll, and the frame into its place on it.
   private func playClose(id: UUID, face: CGImage?, faceRect: CGRect) {
-    guard let model, let layer, let flight = change, let f = model.contactFrames.first(where: { $0.id == id }),
-      let table = tableSnapshot()
+    // The light table drawn now, under the layers that play (held back while the panels went).
+    change?.hold = false
+    guard let model, let layer, let flight = change, let f = model.contactFrames.first(where: { $0.id == id }), let page = shown
     else { return finishChange() }
     var cell = screen(model.contactRect(f).cg)
     if model.onSheetPage, let face, face.width > 0, face.height > 0 { cell = Self.fitted(CGSize(width: face.width, height: face.height), in: cell) }
     let still = Self.stillMotion
-    let tableLayer = CALayer(), faceLayer = CALayer()
+    let tableLayer = CALayer(), pageLayer = CALayer(), faceLayer = CALayer()
+    // Both carried on one layer, which follows the table should the canvas grow meanwhile. The
+    // table's picture alone, not a picture of the whole canvas: the light table under it is the
+    // canvas's own, drawn for its size as it grows (a picture of it, carried, showed its edge).
+    let carrier = CALayer()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    tableLayer.frame = bounds
-    tableLayer.contents = table
+    carrier.anchorPoint = .zero
+    carrier.frame = bounds
+    tableLayer.frame = carrier.bounds
+    pageLayer.frame = imageRect
+    pageLayer.contents = ScreenCopy.of(page)
+    tableLayer.addSublayer(pageLayer)
     faceLayer.frame = cell
     faceLayer.contents = face
     faceLayer.contentsGravity = .resizeAspect
-    layer.insertSublayer(tableLayer, below: flight.cover)
-    layer.insertSublayer(faceLayer, below: flight.cover)
+    carrier.addSublayer(tableLayer)
+    carrier.addSublayer(faceLayer)
+    layer.insertSublayer(carrier, below: flight.cover)
     flight.cover.opacity = 0
     faceLayer.opacity = 0
     CATransaction.commit()
-    change?.layers = [tableLayer, faceLayer]
+    change?.layers = [carrier]
+    change?.tableAt = imageRect
     CATransaction.begin()
     // The single view's surround gives way to the table round the frame.
     flight.cover.add(Self.fade(from: 1, to: 0, duration: still ? 0.2 : 0.12), forKey: "fade")
@@ -489,9 +576,10 @@ extension FilmCanvasView {
   func finishChange() {
     guard let done = change else { return }
     change = nil
+    model?.panelsAtOnce = false
     needsDisplay = true
     // The canvas's own picture drawn before what covered it goes, so nothing blinks between.
-    if done.hold { displayIfNeeded() }
+    if done.hold || done.tableAt != nil { displayIfNeeded() }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     done.cover.removeFromSuperlayer()

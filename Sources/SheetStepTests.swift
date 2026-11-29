@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 /// The contact sheet across module ②'s two steps: each step's page laid out once and kept, the
 /// other's laid out ahead, so that ② ↔ ③ shows its page at once.
@@ -80,5 +81,48 @@ enum SheetStepTests {
       && (canvas.pictureLayer.contents as AnyObject?) === ScreenCopy.of(demaskShown)
     try check(gradeContents != nil && held && faded,
       "② ↔ ③ on the sheet: the old page stays a turn, then the two cross-fade on the picture's layer, the panels not kept waiting")
+
+    // Back from a frame to ③'s sheet looked at alone: one motion. The panels go in the turn the
+    // close begins (`panelsAtOnce`), and the close waits for the canvas's new size, flying from
+    // where the frame was on the screen.
+    model.station = .grade
+    canvas.display()
+    model.select(model.frames[1].id)
+    model.singleView = true
+    model.refresh()
+    settle { !model.rendering && model.displayed != nil }
+    canvas.display()
+    let faceAt = canvas.convert(canvas.imageRect, to: nil), canvasAt = canvas.convert(canvas.bounds, to: nil)
+    canvas.viewWillChange(.close)
+    model.singleView = false
+    model.refresh()
+    let waits = canvas.change?.relayout != nil && model.panelsAtOnce && canvas.change?.started == false
+    // The panels gone: the canvas wider, further left.
+    canvas.setFrameOrigin(NSPoint(x: -200, y: 0))
+    canvas.setFrameSize(NSSize(width: 1100, height: 600))
+    var flies = false
+    if let flight = canvas.change, case .close(_, _, let faceRect) = flight.kind {
+      flies = flight.armed && !flight.started && canvas.convert(faceRect, to: nil) == faceAt && canvas.convert(flight.cover.frame, to: nil) == canvasAt
+    }
+    let playBy = Date().addingTimeInterval(3)
+    while canvas.change?.started != true && Date() < playBy { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    let played = canvas.change?.started == true && canvas.change?.relayout == nil && canvas.change?.layers.isEmpty == false
+    try check(waits && flies && played,
+      "back to ③'s sheet looked at alone, the close waits for the panels to go and flies from where the frame was on the screen, in one motion")
+
+    // Changing pages leaves 去漏光 unmade: making it reads the saved API key, and the Keychain
+    // asked for it the first time a project was opened after each launch.
+    let host = NSHostingController(rootView: ContentView(m: model))
+    let shell = NSWindow(contentViewController: host)
+    shell.setFrame(NSRect(x: -9000, y: -9000, width: 1200, height: 800), display: false)
+    shell.orderFront(nil)
+    for station in [AppModel.Station.library, .demask, .grade, .capture, .grade] {
+      model.station = station
+      RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+    }
+    let unmade = model.leakIfMade == nil
+    shell.orderOut(nil)
+    shell.contentViewController = nil
+    try check(unmade, "changing pages does not make 去漏光's page, so opening a project never reads the API key from the Keychain")
   }
 }

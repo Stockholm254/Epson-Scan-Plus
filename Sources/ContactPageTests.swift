@@ -234,9 +234,13 @@ enum ContactPageTests {
     model.showSingle(false)
     let closing = canvas.change
     let marksWhileWaiting = canvas.marksShown
+    // Played once the turn is committed (back to ③'s sheet it waits for the panels to go).
+    settle(0.02)
     for _ in 0..<50 where model.rendering { settle(0.1) }
     canvas.settleOpening()
-    let drawingBack = canvas.change?.started == true && (still || canvas.change?.layers.first?.animation(forKey: "transform.scale") != nil)
+    // The table and the frame carried on one layer (`playClose`), the table zoomed on it.
+    let table = canvas.change?.layers.first?.sublayers?.first
+    let drawingBack = canvas.change?.started == true && (still || table?.animation(forKey: "transform.scale") != nil)
     let marksWhileDrawingBack = canvas.marksShown
     settle(0.8)
     canvas.settleOpening()
