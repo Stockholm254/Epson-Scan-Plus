@@ -244,14 +244,15 @@ enum LibraryTests {
       NSEvent.mouseEvent(with: type, location: canvas.convert(p, to: nil), modifierFlags: [], timestamp: 0,
         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
-    // A frame's crop is set on its own, with the crop tool.
+    // A frame's crop is set on its own, with the crop tool (② and ③'s one, from 0.26.20).
     model.select(model.frames[1].id)
     model.singleView = true
     model.useTool(.crop)
     for _ in 0..<40 where model.rendering { settle(0.1) }
     canvas.display()
-    guard let crop = model.canvasCrop else { throw DeskError.message("FAIL: the crop tool shows the frame's crop") }
-    let handle = canvas.corners(crop.cg)[3], to = CGPoint(x: handle.x - 8, y: handle.y - 6)
+    guard let crop = canvas.composeShown() else { throw DeskError.message("FAIL: the crop tool shows the frame's crop") }
+    let shownBox = canvas.composeScreen(crop)
+    let handle = CGPoint(x: shownBox.maxX, y: shownBox.maxY), to = CGPoint(x: handle.x - 8, y: handle.y - 6)
     canvas.mouseDown(with: event(.leftMouseDown, handle))
     canvas.mouseDragged(with: event(.leftMouseDragged, to))
     canvas.display()
@@ -263,12 +264,14 @@ enum LibraryTests {
     settle(0.4)
     try check(canvas.lensFading == nil, "and is gone")
     for _ in 0..<40 where model.rendering { settle(0.1) }
-    let middleOfFrame = canvas.screen((model.canvasCrop ?? crop).cg)
+    let middleOfFrame = canvas.composeScreen(canvas.composeShown() ?? crop)
     let grab = CGPoint(x: middleOfFrame.midX, y: middleOfFrame.midY)
     canvas.mouseDown(with: event(.leftMouseDown, grab))
     canvas.mouseDragged(with: event(.leftMouseDragged, CGPoint(x: grab.x + 10, y: grab.y)))
     try check(canvas.lens == nil, "moving a whole crop brings no bubble")
     canvas.mouseUp(with: event(.leftMouseUp, CGPoint(x: grab.x + 10, y: grab.y)))
+    model.resetComposition()
+    model.useTool(.select)
     window.contentView = nil
 
     // The same film scanned again lies in one stack: frames alike in their difference hashes,

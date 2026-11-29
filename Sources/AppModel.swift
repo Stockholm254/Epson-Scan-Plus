@@ -187,9 +187,9 @@ final class AppModel: ObservableObject {
       if !singleView, zoom != 1 { fitView() }
       if singleView != oldValue { announceAutoBase() }
       if !singleView, curveState.reading != nil { curveState.reading = nil }
-      // ③'s crop is the frame's own: back on the light table it ends, where the crop tool would
-      // draw new frames instead.
-      if !singleView, tool == .crop, page == .convert, convertStep == .grade { (tool, levelling) = (.select, false) }
+      // The crop is the frame's own: back on the light table it ends (in ② on a holder's preview the
+      // crop tool draws new frames instead).
+      if !singleView, tool == .crop, page == .convert, convertStep == .grade || onSheetPage { (tool, levelling) = (.select, false) }
     }
   }
   /// The scanner's preview shows on the light table as it is read.
@@ -849,11 +849,18 @@ final class AppModel: ObservableObject {
   }
   var enabledCount: Int { frames.filter(\.enabled).count }
   var hasScanTargets: Bool { frames.contains { $0.enabled && $0.sourcePath == nil } }
-  /// The frame's crop or base edited on its surroundings as they lie (②'s crop, either step's base).
+  /// The frame's crop or base edited on its surroundings as they lie (the frames placed when
+  /// capturing, either step's base).
   var editingSingle: Bool { singleView && ((tool == .crop && !composing) || tool == .base) }
-  /// ③'s crop under way (`Adjustments.composition`), as Lightroom's in Develop: the picture shown
+  /// The crop under way (`Adjustments.composition`), as Lightroom's in Develop: the picture shown
   /// turned in its own box, the box kept upright over it; dragged outside it, the picture turns.
-  var composing: Bool { singleView && tool == .crop && page == .convert && convertStep == .grade && selected != nil }
+  /// One crop for ② and ③ (from 0.26.20; ② had its own, of the frame's extent on the film): it
+  /// only frames the picture, the de-masking reads the frame's extent (`FilmFrame.rect`) as it is.
+  var composing: Bool { singleView && tool == .crop && page == .convert && selected != nil }
+  /// The crop key takes the frame to its picture to crop it, as Lightroom's opens Develop: in ③,
+  /// and in ② wherever the frames are pictures of their own or one is shown alone; on a holder's
+  /// preview in ② it draws new frames instead.
+  var cropOpensFrame: Bool { page == .convert && (convertStep == .grade || singleView || onSheetPage) }
   /// The frame's crop and straightening as ③'s crop found them, for Esc to go back to, as Lightroom's
   /// Esc in its crop overlay (return keeps them).
   private(set) var cropStart: (frame: UUID, angle: Double?, composition: NormalRect?)?
@@ -958,7 +965,59 @@ final class AppModel: ObservableObject {
     change("裁切") { $0.composition = o }
     updateThumbnails()
   }
-  /// ③'s crop and straightening back to none, as Lightroom's 复位 of its crop.
+  /// `box` (nil, the largest of its shape) of the part `from` of a frame's file turned by `degrees`,
+  /// as the box showing the same of the film from the part `to` turned the same; the aspects are
+  /// each part's width over its height. Turned about their own middles by one angle the two differ
+  /// by a shift, so the box stays upright.
+  static func movedComposition(_ box: NormalRect?, degrees: Double, from: NormalRect, fromAspect: Double, to: NormalRect, toAspect: Double) -> NormalRect {
+    let o = ImageGeometry.composed(box, degrees: degrees, aspect: fromAspect) ?? .full
+    let corners = [CGPoint(x: o.x, y: o.y), CGPoint(x: o.x + o.width, y: o.y + o.height)].map { q -> CGPoint in
+      let p = ImageGeometry.turned(q, degrees: degrees, aspect: fromAspect, inverse: true)
+      let inFile = CGPoint(x: from.x + Double(p.x) * from.width, y: from.y + Double(p.y) * from.height)
+      let r = CGPoint(x: (Double(inFile.x) - to.x) / to.width, y: (Double(inFile.y) - to.y) / to.height)
+      return ImageGeometry.turned(r, degrees: degrees, aspect: toAspect)
+    }
+    let (a, b) = (corners[0], corners[1])
+    return NormalRect(x: Double(min(a.x, b.x)), y: Double(min(a.y, b.y)), width: Double(abs(b.x - a.x)), height: Double(abs(b.y - a.y)))
+  }
+  /// `box` as a frame keeps its crop: made to fit its picture turned by `degrees`; none where it is
+  /// the largest of the picture's shape, so it follows the angle.
+  static func storedComposition(_ box: NormalRect, degrees: Double, aspect: Double) -> NormalRect? {
+    let o = ImageGeometry.shrunk(box, degrees: degrees, aspect: aspect)
+    let kept = ImageGeometry.composed(nil, degrees: degrees, aspect: aspect) ?? .full
+    let near = abs(o.x - kept.x) < 1e-4 && abs(o.y - kept.y) < 1e-4 && abs(o.width - kept.width) < 1e-4 && abs(o.height - kept.height) < 1e-4
+    return near ? nil : o
+  }
+  /// `r`'s width over its height, `r` a part of frame `f`'s picture as its extent is.
+  func aspect(of r: NormalRect, in f: FilmFrame) -> Double? {
+    guard let whole = frameAspect(f), f.rect.width > 0, f.rect.height > 0, r.height > 0 else { return nil }
+    return whole / (f.rect.width / f.rect.height) * (r.width / r.height)
+  }
+  /// A picture a file each cut to part of its file in ② before the two crops were one (or by
+  /// pasting it): its whole picture may be cropped again once its extent is.
+  var canRestoreRange: Bool {
+    guard let f = selected, f.sourcePath != nil else { return false }
+    return !f.rect.covers(f.pictureArea ?? .full)
+  }
+  /// The frame's extent back to its whole picture, its crop kept where it is on the film: the
+  /// crop may then take in what lay outside, and the de-masking reads the whole picture (less its
+  /// outer 5%, inside the film's edge), so the colours may move a little.
+  func restoreRange() {
+    guard canRestoreRange, let i = selectedIndex, !isWorking else { return }
+    let f = frames[i], whole = f.pictureArea ?? .full, degrees = f.adjustments.angle ?? 0
+    guard let fromAspect = frameAspect(f), let toAspect = aspect(of: whole, in: f) else { return }
+    let box = Self.movedComposition(f.adjustments.composition, degrees: degrees, from: f.rect, fromAspect: fromAspect, to: whole, toAspect: toAspect)
+    recordEdit("还原范围", key: UUID().uuidString)
+    frames[i].rect = whole
+    frames[i].adjustments.composition = Self.storedComposition(box, degrees: degrees, aspect: toAspect)
+    updateRollBase()
+    updateRollSlopes()
+    refresh()
+    updateThumbnails()
+    saveProject()
+    status = "画面范围还原到整张：裁切不变，可以裁到原来的范围以外；片基、白平衡和色阶改按整张读，颜色可能变一点 · ⌘Z 撤销"
+  }
+  /// The crop and straightening back to none, as Lightroom's 复位 of its crop.
   func resetComposition() {
     guard settings.composition != nil || settings.angle != nil else { return }
     change("还原裁切") { ($0.composition, $0.angle) = (nil, nil) }
@@ -1109,22 +1168,22 @@ final class AppModel: ObservableObject {
     // ③'s crop begun or ended: its picture is made again (the whole frame, or cropped), while the
     // window's update for the tool (some 160 ms) held the main thread; the picture came some
     // 250 ms after the key. Now the picture first, cross-fading in, and the window after it.
-    let composes = value == .crop && page == .convert && (value.step ?? convertStep) == .grade && selected != nil
+    let composes = value == .crop && cropOpensFrame && selected != nil
     if composes != composing { windowGate.deferThisTurn(upTo: 0.4) }
     // A tool of the other step takes the window there, rather than working in a step not its own.
     if page == .convert, let step = value.step, step != convertStep {
       convertStep = step
       status = value.rawValue + (step == .grade ? "在 ③ 调色" : "在 ② 去色罩")
     }
-    // ③'s crop opens the frame, as Lightroom's crop opens Develop: on the frame's own picture; with
-    // no frame chosen there is none to crop (on the light table the tool would draw new frames).
-    if value == .crop, page == .convert, convertStep == .grade {
+    // The crop opens the frame, as Lightroom's crop opens Develop: on the frame's own picture; with
+    // no frame chosen there is none to crop.
+    if value == .crop, cropOpensFrame {
       guard let f = selected else { return }
       // Begun now (not again from within): what Esc goes back to.
       if tool != .crop || cropStart?.frame != f.id { cropStart = (f.id, f.adjustments.angle, f.adjustments.composition) }
       singleView = true
     }
-    let editing = editingSingle, willEdit = singleView && ((value == .crop && !(page == .convert && convertStep == .grade)) || value == .base)
+    let editing = editingSingle, willEdit = singleView && ((value == .crop && page != .convert) || value == .base)
     if editing != willEdit { viewWillChange?(.edit(entering: willEdit)) }
     if value != tool { editRegionLock = nil }
     if value != .crop { (levelling, cropStart) = (false, nil) }
@@ -1180,8 +1239,8 @@ final class AppModel: ObservableObject {
   /// A ratio chosen: the crop is that shape at once, the largest inside it as it is.
   func setCropRatio(_ ratio: CropRatio) {
     cropRatio = ratio
-    // ③'s crop: the largest of the shape inside the box, about its middle, kept on the picture.
-    if page == .convert, convertStep == .grade, let frame = selected, let aspect = frameAspect(frame) {
+    // The crop: the largest of the shape inside the box, about its middle, kept on the picture.
+    if page == .convert, let frame = selected, let aspect = frameAspect(frame) {
       guard let long = cropLong else { return }
       let o = compositionBox
       let fit = Self.fitted(o.cg, long: long, aspect: aspect)
@@ -1782,13 +1841,19 @@ final class AppModel: ObservableObject {
             missed.append(self.frames[i].name)
             continue
           }
-          if self.frames[i].initialRect == nil { self.frames[i].initialRect = self.frames[i].rect }
-          self.frames[i].rect = crop.rect
+          // The crop, the frame's extent left as it is so the colours stay: the picture inside the
+          // edges found, as the extent cut to them and turned showed it before 0.26.20.
+          let frame = self.frames[i], degrees = crop.angle ?? 0
+          guard let toAspect = self.frameAspect(frame), let fromAspect = self.aspect(of: crop.rect, in: frame) else {
+            missed.append(frame.name)
+            continue
+          }
+          let box = Self.movedComposition(nil, degrees: degrees, from: crop.rect, fromAspect: fromAspect, to: frame.rect, toAspect: toAspect)
           self.frames[i].adjustments.angle = crop.angle
+          self.frames[i].adjustments.composition = Self.storedComposition(box, degrees: degrees, aspect: toAspect)
           cropped.append(self.frames[i])
         }
         if !cropped.isEmpty {
-          self.updateRollBase()
           self.refresh()
           self.saveProject()
           self.updateThumbnails()
@@ -3153,7 +3218,7 @@ final class AppModel: ObservableObject {
   /// ② its 画面 (a picture a file each) and 去色罩区域. To the frames chosen, or the frame shown.
   func pasteCrop() {
     guard copiedSettings != nil, !isWorking else { return }
-    pasteSettings(stepScope, only: stepScope == .demasking ? [.frameCrop, .region] : [.crop])
+    pasteSettings(stepScope, only: stepScope == .demasking ? [.crop, .region] : [.crop])
   }
   /// `s`'s settings to every frame of the roll, or only to `only`, as one edit, each frame keeping
   /// how it faces, its crop's region and what was read off its own picture; of `scope`, and when
@@ -3202,7 +3267,8 @@ final class AppModel: ObservableObject {
         {
           (frames[i].adjustments.base, frames[i].adjustments.basePicked) = (reading, place)
         }
-        if groups.contains(.crop), scope != .demasking { SettingsGroup.crop.take(&frames[i].adjustments, from: s.adjustments) }
+        // The crop is both steps' (`composing`).
+        if groups.contains(.crop) { SettingsGroup.crop.take(&frames[i].adjustments, from: s.adjustments) }
       }
       // A light-leak repair belongs to its own picture.
       frames[i].adjustments.leakFix = own.leakFix

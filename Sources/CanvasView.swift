@@ -991,6 +991,8 @@ final class FilmCanvasView: NSView {
     // ③'s crop under way: the box over the turned picture, nothing else on it.
     if model.composing, let box = composeDraft ?? composeShown() {
       drawComposing(box: box, turning: composeDrag?.hold == .turn || model.straightening)
+      // The glass bubble on the corner or edge being placed.
+      drawLens()
       return
     }
     if model.singleView, model.canvasCrop == nil, model.straightening {
@@ -1280,6 +1282,9 @@ final class FilmCanvasView: NSView {
         return CGRect(
           x: s.minX * CGFloat(cg.width), y: s.minY * CGFloat(cg.height), width: s.width * CGFloat(cg.width),
           height: s.height * CGFloat(cg.height))
+      } ?? composeDraft.map { d -> CGRect in
+        // The crop's box being dragged, already of the picture shown.
+        CGRect(x: d.minX * CGFloat(cg.width), y: d.minY * CGFloat(cg.height), width: d.width * CGFloat(cg.width), height: d.height * CGFloat(cg.height))
       } ?? regionDraft.map { d -> CGRect in
         // The de-masking region being dragged, from the picture's coordinates to the picture shown.
         let c = pictureCorners(d).map { CGPoint(x: ($0.x - r.minX) / max(1, r.width) * CGFloat(cg.width), y: ($0.y - r.minY) / max(1, r.height) * CGFloat(cg.height)) }
@@ -2802,6 +2807,12 @@ final class FilmCanvasView: NSView {
         composeDraft = nil
       } else {
         composeDraft = composeDragged(drag, to: p, shift: event.modifierFlags.contains(.shift))
+        // The glass bubble on the corner or edge being placed, as ②'s crop of the extent had it
+        // before the two were one: to lay the box on the film's edge. Not while the box moves whole.
+        switch drag.hold {
+        case .corner, .edge: showLens(at: p)
+        default: break
+        }
       }
       needsDisplay = true
       return
@@ -2934,6 +2945,7 @@ final class FilmCanvasView: NSView {
       // A box sized or moved is kept; a turn was set as it went.
       if drag.hold != .turn, let box = composeDraft, box != drag.box, let o = composeStored(box) { model?.setComposition(o) }
       composeDraft = nil
+      releaseLens()
       updateCropCursor(at: convert(event.locationInWindow, from: nil))
       return
     }
@@ -3103,8 +3115,8 @@ final class FilmCanvasView: NSView {
         return
       }
     }
-    // R, as Lightroom's crop key: ③'s crop on and off (in ② the crop is C).
-    if let model, model.page == .convert, model.convertStep == .grade, model.selected != nil,
+    // R, as Lightroom's crop key: the crop on and off, in ② and ③ (C as well).
+    if let model, model.page == .convert, model.cropOpensFrame, model.selected != nil,
       event.modifierFlags.intersection([.command, .control, .option]).isEmpty, event.charactersIgnoringModifiers?.lowercased() == "r"
     {
       model.useTool(model.tool == .crop ? .select : .crop)

@@ -341,6 +341,7 @@ enum RegressionTests {
     try JSONEncoder().encode(project).write(to: projectURL)
     let editor = AppModel(libraryURL: folder)
     editor.loadProject(projectURL)
+    editor.page = .convert
     editor.singleView = true
     editor.useTool(.crop)
     func awaitRender() throws {
@@ -351,16 +352,16 @@ enum RegressionTests {
       try check(!editor.rendering && editor.errorText == nil, "single-frame render completes")
     }
     try awaitRender()
-    let originalRegion = editor.canvasRegion!
-    let displayedCrop = editor.canvasCrop!
-    let trimmed = NormalRect(
-      x: displayedCrop.x + 0.02, y: displayedCrop.y + 0.02, width: displayedCrop.width - 0.04,
-      height: displayedCrop.height - 0.04)
-    editor.commitSingleCrop(trimmed)
+    // The crop (② and ③'s one, from 0.26.20) on a scanned frame: a box of its picture, the frame's
+    // extent on the preview left as it is.
+    let extentBefore = editor.selected?.rect
+    editor.setComposition(NormalRect(x: 0.04, y: 0.04, width: 0.9, height: 0.9))
     try awaitRender()
     try check(
-      editor.singleView && editor.tool == .crop && editor.canvasRegion == originalRegion,
-      "single-frame crop stays in place with a stable context")
+      editor.singleView && editor.tool == .crop && editor.composing && editor.settings.composition != nil
+        && editor.selected?.rect == extentBefore && editor.canvasRegion == nil,
+      "single-frame crop crops the picture, the frame's extent on the preview left as it is")
+    editor.resetComposition()
     editor.useTool(.base)
     try awaitRender()
     let samplePoint = ImageGeometry.display(CGPoint(x: 0.01, y: 0.01), settings: editor.settings)
@@ -418,17 +419,20 @@ enum RegressionTests {
     try check(
       previewModel.selectedID == previewModel.frames.last!.id,
       "right arrow does not wrap at final frame")
+    previewModel.page = .convert
     previewModel.useTool(.crop)
     let cropDeadline = Date().addingTimeInterval(5)
     while previewModel.rendering && Date() < cropDeadline {
       RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
     let cropID = previewModel.selectedID
-    let cropBefore = previewModel.selected!.rect
+    previewModel.setComposition(NormalRect(x: 0.1, y: 0.1, width: 0.6, height: 0.6))
+    let cropBefore = previewModel.settings.composition
     pressArrow(123)
     try check(
-      previewModel.selectedID == cropID && previewModel.selected!.rect != cropBefore,
-      "crop mode arrows adjust the crop without switching frames")
+      previewModel.composing && previewModel.selectedID == cropID && previewModel.settings.composition != cropBefore,
+      "crop mode arrows move the crop without switching frames")
+    previewModel.resetComposition()
 
     previewModel.useTool(.select)
     let settleDeadline = Date().addingTimeInterval(5)

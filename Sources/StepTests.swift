@@ -144,8 +144,8 @@ enum StepTests {
     try check(model.preferences.pasteLeftOut.contains("whiteBalance") && !model.preferences.pasteLeftOut.contains("exposure")
       && model.pasteChosen.contains(.exposure) && !model.pasteChosen.contains(.saturation) && !model.pasteGroups(.grading).contains(.otherGrading),
       "the sheet remembers what was left unticked, so a group added later starts ticked; 其他调色 listed only when there is some")
-    // The crops are given only when chosen: not by 粘贴, unticked until ticked once; ③'s crop and
-    // straightening by 粘贴裁切 in ③, ② 去色罩区域 by it in ②.
+    // The crops are given only when chosen: not by 粘贴, unticked until ticked once; the crop and
+    // straightening by 粘贴裁切 in ③, and in ② with 去色罩区域 (the crop being both steps').
     model.selectedID = ids[0]
     model.frames[0].adjustments.composition = NormalRect(x: 0.1, y: 0.1, width: 0.7, height: 0.6)
     (model.frames[0].adjustments.angle, model.frames[0].adjustments.analysisRegion) = (2.5, NormalRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5))
@@ -167,9 +167,10 @@ enum StepTests {
     let remembered = model.pasteChosen.contains(.crop) && !model.pasteChosen.contains(.region) && model.preferences.pasteLeftOut.contains("+crop")
     try check(plainPaste.composition == nil && (plainPaste.angle ?? 0) == 0 && plainPaste.analysisRegion == nil && unticked
       && cropped.composition == NormalRect(x: 0.1, y: 0.1, width: 0.7, height: 0.6) && cropped.angle == 2.5 && cropped.analysisRegion == nil
-      && regioned.analysisRegion == NormalRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5) && regioned.composition == nil && remembered
+      && regioned.analysisRegion == NormalRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+      && regioned.composition == NormalRect(x: 0.1, y: 0.1, width: 0.7, height: 0.6) && regioned.angle == 2.5 && remembered
       && !model.pasteGroups(.demasking).contains(.frameCrop) && !AppModel.presetGroups.contains(.crop),
-      "粘贴 leaves each frame's crop its own; 粘贴裁切 gives ③'s crop and straightening in ③, the de-masking region in ②; the crops start unticked, and are remembered once ticked")
+      "粘贴 leaves each frame's crop its own; 粘贴裁切 gives the crop and straightening in ③, and with the de-masking region in ②; the crops start unticked, and are remembered once ticked")
     model.frames[0].adjustments.composition = nil
     (model.frames[0].adjustments.angle, model.frames[0].adjustments.analysisRegion) = (nil, nil)
 
@@ -358,12 +359,16 @@ enum StepTests {
           "自动拉直 goes by two readings that agree where the third is off, and by none where none agree")
       }
     }
-    // ②'s crop is the frame's extent on the film, as before.
+    // ②'s crop is ③'s (one since 0.26.20): the picture turned in its own box, the extent left.
     model.convertStep = .demask
     try check(model.tool == .select, "and a step's tool is put down when the window leaves it")
+    let extent = model.selected?.rect
     model.useTool(.crop)
-    try check(model.convertStep == .demask && model.tool == .crop && !model.composing && model.editingSingle,
-      "the crop in ② crops the frame on the film, on its surroundings as they lie")
+    model.setComposition(NormalRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5))
+    try check(model.convertStep == .demask && model.tool == .crop && model.composing && !model.editingSingle && model.singleView
+      && model.selected?.adjustments.composition != nil && model.selected?.rect == extent,
+      "the crop in ② is ③'s: the same crop, the picture turned in its own box, the frame's extent left as it is")
+    model.resetComposition()
     model.useTool(.select)
     // A base read on one linear copy, as it reads on another shot a stop more: twice as bright;
     // with an exposure not known, as read.

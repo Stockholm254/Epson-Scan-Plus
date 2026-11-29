@@ -105,14 +105,53 @@ enum FrameCropTests {
     model.select(model.frames[0].id)
     let one = cropped(roll: false)
     let first = model.frames[0]
-    try check(first.rect != .full && first.adjustments.angle != nil && model.frames.dropFirst().allSatisfy { $0.rect == .full }
+    // The crop (②'s and ③'s, from 0.26.20), the frame's extent left whole so the colours stay.
+    try check(first.rect == .full && first.adjustments.composition != nil && first.adjustments.angle != nil
+      && model.frames.dropFirst().allSatisfy { $0.rect == .full && $0.adjustments.composition == nil }
       && one?.contains("已自动裁切") == true,
-      "the selected copy is cropped and straightened, checked against the frames beside it; the others are left: \(one ?? "-")")
+      "the selected copy is cropped and straightened by the crop, its extent left whole, checked against the frames beside it; the others are left: \(one ?? "-")")
     let all = cropped(roll: true)
-    try check(model.frames.allSatisfy { $0.rect != .full } && all?.contains("4 张") == true,
+    try check(model.frames.allSatisfy { $0.rect == .full && $0.adjustments.composition != nil } && all?.contains("4 张") == true,
       "and the roll, every copy at once: \(all ?? "-")")
     edits.undo()
-    try check(model.frames[0].rect == first.rect && model.frames.dropFirst().allSatisfy { $0.rect == .full && $0.adjustments.angle == nil },
+    try check(model.frames[0].adjustments.composition == first.adjustments.composition
+      && model.frames.dropFirst().allSatisfy { $0.adjustments.composition == nil && $0.adjustments.angle == nil },
       "undo takes the roll's crop back as one edit")
+
+    // The crop shows the part of the film the extent cut to the edges and turned showed before:
+    // the same corners in the file, and it fits its picture.
+    func corners(_ box: NormalRect?, degrees: Double, part: NormalRect, aspect: Double) -> [CGPoint] {
+      let o = ImageGeometry.composed(box, degrees: degrees, aspect: aspect) ?? .full
+      return [CGPoint(x: o.x, y: o.y), CGPoint(x: o.x + o.width, y: o.y), CGPoint(x: o.x + o.width, y: o.y + o.height)].map { q in
+        let p = ImageGeometry.turned(q, degrees: degrees, aspect: aspect, inverse: true)
+        return CGPoint(x: part.x + Double(p.x) * part.width, y: part.y + Double(p.y) * part.height)
+      }
+    }
+    let file = 1.5, part = NormalRect(x: 0.1, y: 0.12, width: 0.7, height: 0.75), degrees = 2.3
+    let partAspect = file * part.width / part.height
+    let box = AppModel.movedComposition(nil, degrees: degrees, from: part, fromAspect: partAspect, to: .full, toAspect: file)
+    let same = zip(corners(nil, degrees: degrees, part: part, aspect: partAspect), corners(box, degrees: degrees, part: .full, aspect: file))
+      .allSatisfy { abs($0.0.x - $0.1.x) < 1e-9 && abs($0.0.y - $0.1.y) < 1e-9 }
+    let back = AppModel.movedComposition(box, degrees: degrees, from: .full, fromAspect: file, to: part, toAspect: partAspect)
+    let kept = ImageGeometry.keptBox(degrees, aspect: partAspect)
+    try check(same && ImageGeometry.fits(box, degrees: degrees, aspect: file)
+      && abs(back.x - kept.x) < 1e-9 && abs(back.width - kept.width) < 1e-9 && abs(back.height - kept.height) < 1e-9,
+      "a crop moved from one extent to another shows the same part of the film, and back again")
+
+    // A frame cut to part of its file before the crops were one: 还原范围 widens its extent to the
+    // whole picture, its crop where it was on the film.
+    model.select(model.frames[1].id)
+    model.frames[1].rect = part
+    model.frames[1].adjustments.angle = degrees
+    model.frames[1].adjustments.composition = nil
+    let before = model.frames[1], could = model.canRestoreRange
+    model.restoreRange()
+    let after = model.frames[1]
+    let fileAspect = model.frameAspect(after) ?? 0, beforeAspect = model.frameAspect(before) ?? 0
+    let kept2 = zip(corners(nil, degrees: degrees, part: part, aspect: beforeAspect),
+      corners(after.adjustments.composition, degrees: degrees, part: after.rect, aspect: fileAspect))
+      .allSatisfy { abs($0.0.x - $0.1.x) < 1e-6 && abs($0.0.y - $0.1.y) < 1e-6 }
+    try check(could && after.rect == .full && after.adjustments.composition != nil && kept2 && !model.canRestoreRange,
+      "还原范围 widens an older frame's extent to its whole picture, its crop kept where it was on the film")
   }
 }

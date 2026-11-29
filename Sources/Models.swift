@@ -1040,7 +1040,7 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
   case saturation, softEnds, colourNoise, curves, sharpening, rollShared, presence, mixer, grading
   /// ③'s settings none of the others names: those a newer version adds before it is listed here.
   case otherGrading
-  /// ③'s crop and straightening (`composition`, `angle`).
+  /// The crop and straightening (`composition`, `angle`), ②'s and ③'s alike.
   case crop
   case base, reading
   /// ②'s 画面 (the frame's crop of its own picture, for a picture a file each, `FilmFrame.rect`) and
@@ -1072,7 +1072,7 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
     case .mixer: return "混色器"
     case .grading: return "色彩分级"
     case .otherGrading: return "其他调色"
-    case .crop: return "裁切（构图裁切、拉直）"
+    case .crop: return "裁切与拉直"
     case .base: return "片基"
     case .reading: return "负片 / 反转片、输入 Gamma"
     case .frameCrop: return "画面（画面裁切）"
@@ -1086,9 +1086,10 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
     default: return .grading
     }
   }
-  /// The groups pasting `scope` gives: ③'s, ②'s, or both.
+  /// The groups pasting `scope` gives: ③'s, ②'s, or both. The crop is both steps' (one since
+  /// 0.26.20); ②'s 画面, the frame's extent, is no longer pasted.
   static func of(_ scope: SettingsScope) -> [SettingsGroup] {
-    scope == .all ? allCases : allCases.filter { $0.scope == scope }
+    allCases.filter { $0 != .frameCrop && (scope == .all || $0.scope == scope || $0 == .crop) }
   }
   /// `o`'s settings of this group in place of `a`'s.
   func take(_ a: inout Adjustments, from o: Adjustments) {

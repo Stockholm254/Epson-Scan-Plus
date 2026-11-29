@@ -97,9 +97,10 @@ enum StraightenTests {
     model.tool = .select
     let aspectShown = model.shownAspect(model.frames[0])
     model.tool = .crop
+    // Cropping (② and ③ alike, from 0.26.20) the picture stays turned in its own box.
     try check(aspectShown.map { abs($0 - 0.36 * model.physicalMM.width / (0.24 * model.physicalMM.height)) < 1e-9 } == true
-      && model.shownAspect(model.frames[0]) == nil,
-      "the single view maps points straightened, but not while the crop is edited on the frame as it lies")
+      && model.composing && model.shownAspect(model.frames[0]) == aspectShown,
+      "the single view maps points straightened, and so while the crop is under way, the picture turned in its own box")
     model.tool = .select
     model.straighten(0)
     try check(model.settings.angle == nil, "back to 0° it is not straightened at all")

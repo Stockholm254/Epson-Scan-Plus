@@ -544,12 +544,12 @@ struct ContentView: View {
   @ViewBuilder var toolControls: some View {
       // Capturing places the frames; ② takes the mask off (the crops and the base), ③ grades (its
       // own crop and straightening, as Lightroom's R, and the neutral grey).
-      let grading = panelsAt.page == .convert && panelsAt.step == .grade
+      let converting = panelsAt.page == .convert
       let tools: [CanvasTool] = panelsAt.page == .capture ? [.select, .crop, .base]
         : panelsAt.step == .demask ? [.select, .crop, .region, .base] : m.settings.isMonochrome ? [.select, .crop, .heal] : [.select, .crop, .heal, .neutral]
       ForEach(tools, id: \.self) { t in
         // The crop key pressed again finishes cropping, as the panel's key, R and C do.
-        let latched = m.tool == t, ownCrop = grading && t == .crop
+        let latched = m.tool == t, ownCrop = converting && t == .crop
         Button {
           m.useTool(t == .crop && latched ? .select : t)
         } label: {
@@ -562,7 +562,7 @@ struct ContentView: View {
         }.buttonStyle(KeyStyle(latched: latched)).controlSize(.small)
           .disabled(ownCrop && m.selected == nil)
           .help(!ownCrop ? t.help : latched ? "完成裁切 · R 或回车"
-            : "裁切与拉直（琥珀色）：画面在自己的范围里转着显示，拖四角和边裁切，框里拖动移动，框外拖动旋转，按住 ⌥ 拖一条线拉直；只管构图，颜色不变。比例和叠加线在右边的「裁切与拉直」里 · R")
+            : "裁切与拉直（琥珀色）：画面在自己的范围里转着显示，拖四角和边裁切，框里拖动移动，框外拖动旋转，按住 ⌥ 拖一条线拉直；只管构图，颜色不变。② 和 ③ 是同一个裁切，比例、叠加线和自动裁切在「裁切与拉直」里 · R 或 C")
           .accessibilityLabel(ownCrop ? "裁切与拉直" : t.rawValue)
       }
       // ②'s last, optional part: the frame shown into 去漏光, and back with its repair into ③.
@@ -904,7 +904,7 @@ struct ContentView: View {
         case "calibration": calibrationSection
         case "chart": chartSection
         case "base": baseSection.disabled(frameControlsOff)
-        case "frame": frameSection.disabled(frameControlsOff)
+        case "frame": cropSection(demasking: true).disabled(frameControlsOff)
         default: EmptyView()
         }
       }
@@ -944,7 +944,7 @@ struct ContentView: View {
             // order the user put them, else white balance, tone, levels, colour, curves and
             // sharpening (a scan's by the scanner's measured MTF, a copy's by its camera's).
             leakRepairSection
-            compositionSection
+            cropSection(demasking: false)
             HealSection(m: m)
             ArrangedColumn(.grade, shown: SectionColumn.grade.defaults) { key in
               switch key {
@@ -1407,69 +1407,6 @@ struct ContentView: View {
       }
     }
   }
-  /// The frame's extent and straightening, in the single view; open while the crop tool is.
-  var frameSection: some View {
-    PanelSection("画面范围", key: "frame", open: false, info: m.selected?.scanPath != nil
-      ? "标题旁的「裁切」和画面上方工具条里的一样：按下后在画面上拖动边和角，这里可以逐边微调、还原范围，再按一次结束。\n\n在原扫描范围内无损裁切。要扩大扫描区域，请回接触表调整画框并重扫。\n\n「拉直」让画面绕中心转动（正数顺时针，⌥ 拖动更细），裁去转出的空角，拖动时显示网格线；裁切时按 [ ] 每次 0.1°，加 ⇧ 每次 1°。「画线」后沿地平线、墙边或建筑竖线拖一条线，松手就按它拉直（裁切时按住 ⌥ 拖也一样）。接触表上的画框仍按胶片原样显示，拉直后保留的部分用虚线框标出。"
-      : "画框周围保留了片基，可在单张中细调裁切，不会跳回接触表。\n\n标题旁的「裁切」和画面上方工具条里的一样：按下后在画面上拖动边和角，这里可以逐边微调、还原范围，再按一次结束。\n\n翻拍的照片可以「自动裁切」：找出片框的四条边（片边或片间的片基转入画面的地方），裁到画面以内一点，并按边拉直；「本张」只裁这一张，「整卷」整卷一起裁。同一卷翻拍时放大倍率不变，每张的画面大小差不多：哪张的一条边找错了（比如画面底部有一大片和片基一样淡的阴影，它的直边被当成了片框），就按其他张的画面大小改正。片框的边伸出照片的那一侧，裁在照片的边上。\n\n「拉直」让画面绕中心转动（正数顺时针，⌥ 拖动更细），裁去转出的空角，拖动时显示网格线；裁切时按 [ ] 每次 0.1°，加 ⇧ 每次 1°。「画线」后沿地平线、墙边或建筑竖线拖一条线，松手就按它拉直（裁切时按住 ⌥ 拖也一样）。接触表上的画框仍按胶片原样显示，拉直后保留的部分用虚线框标出。",
-      forced: m.tool == .crop || m.tool == .region
-    ) {
-      // In the title, open or not: the crop key, which opens the section while cropping.
-      cropKey
-    } content: {
-      VStack(alignment: .leading, spacing: 8) {
-        if let f = m.selected, m.isSinglePicture(f) {
-          HStack(spacing: 6) {
-            Text("自动裁切").font(.system(size: 12)).foregroundStyle(.secondary)
-            Spacer()
-            Button("本张") { m.autoCrop(roll: false) }.font(.system(size: 11))
-              .help("按片框的四条边裁到画面以内，并按边拉直。⌘Z 撤销，原文件不改")
-            Button("整卷") { m.autoCrop(roll: true) }.font(.system(size: 11))
-              .help("整卷每张都按片框自动裁切；哪张的边找错了，按其他张的画面大小改正。⌘Z 撤销，原文件不改")
-          }
-        }
-        // The crop's shape, as Lightroom's 长宽比: kept while its corners and edges are dragged.
-        HStack {
-          Text("比例").font(.system(size: 12)).foregroundStyle(.secondary)
-          Spacer()
-          Picker("", selection: Binding(get: { m.cropRatio }, set: { m.setCropRatio($0) })) {
-            ForEach(AppModel.CropRatio.allCases) { r in
-              Text(r == .twoThree ? "2:3（135）" : r == .square ? "1:1（6×6）" : r == .sixSeven ? "6:7（6×7）" : r == .threeFour ? "3:4（6×4.5）" : r.rawValue).tag(r)
-            }
-          }.labelsHidden().fixedSize()
-            .help("裁切的长宽比：选了以后画面范围马上变成这个比例（在现在的范围里取最大的一块，居中），拖角、拖边、拖新框都保持它；横竖跟着现在的裁切。自由不限")
-        }
-        VStack(spacing: 3) {
-          HStack {
-            Text("拉直").font(.system(size: 12)).foregroundStyle(.secondary)
-            Spacer()
-            ValueField(title: "拉直", text: sliderText("%+.2f°", m.screenAngle), value: m.screenAngle, range: -45...45) {
-              m.straighten($0)
-            }
-            // Lightroom's 自动 under its straightening: the horizon found, on this Mac, and levelled.
-            Button("自动") { m.autoStraighten() }
-              .font(.system(size: 11)).disabled(m.selected == nil || m.isWorking)
-              .help("自动拉直：在画面里找地平线，按它放平，只在本机计算；画面里没有地平线时不改动，可以用「画线」。⌘ / ⇧ 选了几张时每张按自己的地平线 · ⌘Z 撤销")
-            Button("画线") {
-              m.useTool(.crop)
-              m.levelling = true
-            }
-            .font(.system(size: 11)).help("沿地平线、墙边或建筑竖线拖一条线，按它拉直（裁切时也可以按住 ⌥ 拖）")
-            // As an icon, so the row keeps its figure on one line in a narrow inspector.
-            Button { m.straighten(0) } label: { Image(systemName: "arrow.counterclockwise").font(.system(size: 11, weight: .medium)) }
-              .buttonStyle(.plain).foregroundStyle(.secondary).disabled(m.settings.angle == nil)
-              .help("拉直归零（双击下面的滑块也可以）· ⌘Z 撤销").accessibilityLabel("拉直归零")
-          }
-          Fader(title: "拉直", value: Binding(get: { m.screenAngle }, set: { m.straighten($0) }), range: -45...45, detent: 0)
-        }
-        if m.tool == .crop, let crop = m.canvasCrop {
-          ForEach(0..<4, id: \.self) { edge in cropStepper(edge, crop: crop) }
-          Button("还原范围") { m.resetCrop() }.font(.system(size: 11))
-        }
-        if panelsAt.page != .capture { regionRow }
-      }
-    }
-  }
   /// The de-masking region, under the picture's crop: what it is, its key, and back to following
   /// the picture.
   var regionRow: some View {
@@ -1501,14 +1438,14 @@ struct ContentView: View {
         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
   }
-  /// The crop tool, as on the bar over the picture: latched while cropping, pressed again to finish.
-  /// ③'s crop and straightening, as Lightroom's crop overlay in Develop (R): the picture cropped
-  /// and turned inside the frame ② cut, the de-masking left reading ②'s, so the colours stay.
-  var compositionSection: some View {
+  /// The crop and straightening, as Lightroom's crop overlay in Develop (R): one for ② and ③ (from
+  /// 0.26.20), the picture cropped and turned inside the frame's extent, the de-masking left reading
+  /// the extent, so the colours stay. In ②, with the de-masking region under it.
+  func cropSection(demasking: Bool) -> some View {
     let composing = m.composing
     return PanelSection("裁切与拉直", key: "composition", open: false,
-      info: "像 Lightroom 修改照片里的裁切（R）：按这里或画面上方工具条里的「裁切」，或按 R，画面在它自己的范围里转着显示，琥珀色的框保持正的。拖四角和边改大小，框里拖动移动，框外拖动旋转画面，框始终留在画面上，转出的空角不会进来；按住 ⇧ 拖角保持现在的比例，⌥ 拖一条线按它拉直，X 横竖互换，O 换叠加线（三分、网格、黄金分割、对角线），方向键移动一点，回车或再按 R 完成；Esc 取消这一次的裁切和旋转，回到按「裁切」之前（⌘Z 再拿回来）。\n\n这里只管构图：在 ② 定的画面范围里裁，去色罩的片基、白平衡和色阶照旧读 ② 的范围，裁切、旋转都不会让颜色变。要把片边或更大的扫描范围放进来，在 ② 的「画面范围」里改。拉直和 ② 的是同一个角度，最多 ±45°。「还原」回到整幅画面、不拉直。",
-      forced: composing
+      info: "像 Lightroom 修改照片里的裁切（R）：② 和 ③ 是同一个裁切。按这里或画面上方工具条里的「裁切」，或按 R（C 也可以），画面在它自己的范围里转着显示，琥珀色的框保持正的。拖四角和边改大小，框里拖动移动，框外拖动旋转画面，框始终留在画面上，转出的空角不会进来；按住 ⇧ 拖角保持现在的比例，⌥ 拖一条线按它拉直，X 横竖互换，O 换叠加线（三分、网格、黄金分割、对角线），方向键移动一点，回车或再按 R 完成；Esc 取消这一次的裁切和旋转，回到按「裁切」之前（⌘Z 再拿回来）。\n\n裁切只管构图，颜色不变：片基、白平衡、色阶按整张画面读（去掉四边 5%，画面里带着片边时只看片边以内）；要避开漏光、片夹或一大片天空，在 ② 用青色的「去色罩区域」框选。\n\n翻拍的照片可以「自动裁切」：找出片框的四条边（片边或片间的片基转入画面的地方），裁到画面以内一点，并按边拉直；「本张」只裁这一张，「整卷」整卷一起裁。同一卷翻拍时放大倍率不变，每张的画面大小差不多：哪张的一条边找错了，就按其他张的画面大小改正。\n\n0.26.20 以前在 ② 的「画面范围」里裁过的画面，颜色仍按那时的范围读，裁切也只能在那个范围里；按「还原范围」放开到整张，裁切不变，之后可以裁到原来的范围以外，颜色改按整张读，可能变一点。\n\n拉直最多 ±45°，裁切时按 [ ] 每次 0.1°，加 ⇧ 每次 1°。「还原」回到整幅画面、不拉直。",
+      forced: composing || (demasking && m.tool == .region)
     ) {
       // Folded, what was done shows in its title row: the first to give way where it is narrow, so
       // the section's name stays whole (with a ⟲ beside it too, the name was cut to 「裁切…」).
@@ -1577,10 +1514,30 @@ struct ContentView: View {
             .disabled(m.settings.composition == nil && m.settings.angle == nil)
             .help("回到整幅画面，不拉直 · ⌘Z 撤销")
         }
+        if let f = m.selected, m.isSinglePicture(f) {
+          HStack(spacing: 6) {
+            Text("自动裁切").font(.system(size: 12)).foregroundStyle(.secondary)
+            Spacer()
+            Button("本张") { m.autoCrop(roll: false) }.font(.system(size: 11))
+              .help("按片框的四条边裁到画面以内，并按边拉直；颜色不变。⌘Z 撤销，原文件不改")
+            Button("整卷") { m.autoCrop(roll: true) }.font(.system(size: 11))
+              .help("整卷每张都按片框自动裁切；哪张的边找错了，按其他张的画面大小改正。⌘Z 撤销，原文件不改")
+          }
+        }
+        if m.canRestoreRange {
+          HStack(spacing: 6) {
+            Text("这张的颜色按以前 ② 裁的范围读").font(.system(size: 11)).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("还原范围") { m.restoreRange() }.font(.system(size: 11))
+              .help("画面范围放开到整张：裁切不变，之后可以裁到原来的范围以外；片基、白平衡和色阶改按整张读，颜色可能变一点 · ⌘Z 撤销")
+          }
+        }
         if let f = m.selected, let px = m.exportPixels(f) {
           Text(String(format: "导出 %.0f × %.0f 像素", px.width, px.height) + (m.settings.composition == nil ? "" : " · 已裁切"))
             .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
         }
+        if demasking && panelsAt.page != .capture { regionRow }
       }
     }
   }
@@ -1594,24 +1551,11 @@ struct ContentView: View {
     default: return nil
     }
   }
-  var cropKey: some View {
-    Button {
-      m.useTool(m.tool == .crop ? .select : .crop)
-    } label: {
-      Label {
-        Text("裁切")
-      } icon: {
-        Image(systemName: CanvasTool.crop.symbol).foregroundStyle(CanvasTool.crop.keyTint ?? .primary)
-      }.lineLimit(1).fixedSize()
-    }
-    .buttonStyle(KeyStyle(latched: m.tool == .crop)).font(.system(size: 11)).disabled(m.selected == nil)
-    .help(m.tool == .crop ? "结束裁切 · C" : "在画面上裁切：拖动边和角，边栏里可以逐边微调 · C")
-  }
   /// Whether the frame's white balance is the calibrated preset's neutral (`AppModel.balancesByCalibration`).
   var balancesByCalibration: Bool { m.balancesByCalibration }
   /// White balance: automatic or by hand, the roll as one, and the points picked on the frame.
   var balanceSection: some View {
-    PanelSection("白平衡", key: "balance", info: "自动白平衡按画面里的灰像素配平：白墙、水泥、路面、石头这类本来是灰的东西，明暗变化时三个通道一起变、颜色不变。用本机或翻拍标定的预设时只在标定记下的中性附近找（这个中性是在标定时的光下定的，比如阳光），所以阴天、树荫、室内的照片按它们自己的光配平；没有标定时在整张的平均附近找。草地、橙色的桥这类有颜色的东西上的明暗不当成灰。画面里几乎没有灰的东西时找不到，自动就按原来的办法：有标定按标定的中性，没有标定对齐各通道的黑。只看裁切以内，忽略外缘 5%（不改变导出范围），裁切里带着片边（片基、齿孔、边字）时只看片边以内；在「画面范围」里框选了去色罩区域时，只按青色框里找。每张找一次记下来（约 0.3 秒），换了去串色或平场时重找。0.23.3 以前的画面保持原来的自动（选单上写「自动（旧）」，有标定时是「标定」），重新选「自动」才改用灰像素。\n\n「阴影冷暖」「阴影色调」只动暗部（亮度 0.2 最多，0.55 以上和纯黑不动），阳光下的灰不变：晴天的阴影由蓝天照亮，本来就偏蓝，阴影冷暖往右拨把它暖回来；远处的雾气、只有蓝层曝了光的阴影常常蓝里带紫，再把阴影色调往左（绿）拨；它只去掉相反的偏色，往绿只动偏紫的暗处，草和中性的沙不变。「阴影中性」用滴管点阴影里应为灰色的地方（背光的水泥、路面、石头），两个一起按它设定，之后还能拖滑块微调；点在树林这类本身有颜色的东西上会把它也变成灰。\n\n右上角的选单和 Lightroom 的白平衡一样：「原片」是胶片转换本来的样子，不按画面配平（彩色负片用着标定时是标定的中性，反转片是片子本来的颜色）。彩色负片没有标定可用时（没标定过，或关掉了「用标定」），原片什么都不配平、会偏色，所以选单里没有它，原来设成原片的画面也按自动；「自动」按画面里的灰像素；取中性灰、拖冷暖或绿 / 洋红就是「自定义」。在选单里选「自定义」：自动找到了灰时把它定下来，当作取过的中性灰，颜色和冷暖、绿 / 洋红的数字都不变，之后不再随画面重找；原片或没找到灰时打开中性灰滴管。选原片或自动时，放弃取的中性灰，冷暖、绿 / 洋红回到它定下的位置，阴影冷暖、阴影色调和片基不动；⌘Z 撤销。\n\n冷暖、绿 / 洋红显示这张相对原片偏了多少：原片是 0，自动或取的中性灰定下的位置加上手拖的量。滑块中间的卡位就是自动或中性灰的位置，拖回那里就是只按它们。\n\n「中性灰」用滴管点画面中应为灰色的地方，按这一点白平衡（变成自定义）；滴管也在画面上方的工具条里（N）。取过点以后旁边出现「清除取样」：放弃取样点，回到按画面估计，标定预设回到标定的中性；冷暖、绿 / 洋红和片基不动。\n\n反转片：片子本来的颜色就是画面，默认不自动白平衡，透过片子最亮处的光就是白。自动和取中性灰按三个通道的倍数配平，冷暖、绿 / 洋红显示的是在原片上拨到多少能让中间亮度的灰同样变灰，更亮更暗的地方只是接近。选「自动」时每个通道各自从最暗拉到最亮，适合褪色、偏色的片子；选「原片」回到片子本来的颜色。「中性灰」把那一点配成灰。「清除取样」放弃取样点，回到片子本来的颜色。", reset: resetKey(.balance)) {
+    PanelSection("白平衡", key: "balance", info: "自动白平衡按画面里的灰像素配平：白墙、水泥、路面、石头这类本来是灰的东西，明暗变化时三个通道一起变、颜色不变。用本机或翻拍标定的预设时只在标定记下的中性附近找（这个中性是在标定时的光下定的，比如阳光），所以阴天、树荫、室内的照片按它们自己的光配平；没有标定时在整张的平均附近找。草地、橙色的桥这类有颜色的东西上的明暗不当成灰。画面里几乎没有灰的东西时找不到，自动就按原来的办法：有标定按标定的中性，没有标定对齐各通道的黑。只看裁切以内，忽略外缘 5%（不改变导出范围），裁切里带着片边（片基、齿孔、边字）时只看片边以内；在 ② 的「裁切与拉直」里框选了去色罩区域时，只按青色框里找。每张找一次记下来（约 0.3 秒），换了去串色或平场时重找。0.23.3 以前的画面保持原来的自动（选单上写「自动（旧）」，有标定时是「标定」），重新选「自动」才改用灰像素。\n\n「阴影冷暖」「阴影色调」只动暗部（亮度 0.2 最多，0.55 以上和纯黑不动），阳光下的灰不变：晴天的阴影由蓝天照亮，本来就偏蓝，阴影冷暖往右拨把它暖回来；远处的雾气、只有蓝层曝了光的阴影常常蓝里带紫，再把阴影色调往左（绿）拨；它只去掉相反的偏色，往绿只动偏紫的暗处，草和中性的沙不变。「阴影中性」用滴管点阴影里应为灰色的地方（背光的水泥、路面、石头），两个一起按它设定，之后还能拖滑块微调；点在树林这类本身有颜色的东西上会把它也变成灰。\n\n右上角的选单和 Lightroom 的白平衡一样：「原片」是胶片转换本来的样子，不按画面配平（彩色负片用着标定时是标定的中性，反转片是片子本来的颜色）。彩色负片没有标定可用时（没标定过，或关掉了「用标定」），原片什么都不配平、会偏色，所以选单里没有它，原来设成原片的画面也按自动；「自动」按画面里的灰像素；取中性灰、拖冷暖或绿 / 洋红就是「自定义」。在选单里选「自定义」：自动找到了灰时把它定下来，当作取过的中性灰，颜色和冷暖、绿 / 洋红的数字都不变，之后不再随画面重找；原片或没找到灰时打开中性灰滴管。选原片或自动时，放弃取的中性灰，冷暖、绿 / 洋红回到它定下的位置，阴影冷暖、阴影色调和片基不动；⌘Z 撤销。\n\n冷暖、绿 / 洋红显示这张相对原片偏了多少：原片是 0，自动或取的中性灰定下的位置加上手拖的量。滑块中间的卡位就是自动或中性灰的位置，拖回那里就是只按它们。\n\n「中性灰」用滴管点画面中应为灰色的地方，按这一点白平衡（变成自定义）；滴管也在画面上方的工具条里（N）。取过点以后旁边出现「清除取样」：放弃取样点，回到按画面估计，标定预设回到标定的中性；冷暖、绿 / 洋红和片基不动。\n\n反转片：片子本来的颜色就是画面，默认不自动白平衡，透过片子最亮处的光就是白。自动和取中性灰按三个通道的倍数配平，冷暖、绿 / 洋红显示的是在原片上拨到多少能让中间亮度的灰同样变灰，更亮更暗的地方只是接近。选「自动」时每个通道各自从最暗拉到最亮，适合褪色、偏色的片子；选「原片」回到片子本来的颜色。「中性灰」把那一点配成灰。「清除取样」放弃取样点，回到片子本来的颜色。", reset: resetKey(.balance)) {
       // As Lightroom's 白平衡 menu: 原片, 自动, 自定义; a grey picked or 冷暖 / 绿洋红 moved shows
       // 自定义, and 原片 or 自动 chosen sets them back to 0.
       // A narrow menu, as Lightroom's 「白平衡：原片 ▾」, so the section's name keeps its room.

@@ -164,8 +164,9 @@ enum ContactPageTests {
     for _ in 0..<50 where model.rendering { settle(0.1) }
     settle(0.7)
     canvas.settleOpening()
-    // Into the crop and out of it.
-    model.useTool(.crop)
+    // Into picking the base, the frame among its surroundings, and out of it (the crop did so in ②
+    // until it became ③'s, from 0.26.20).
+    model.useTool(.base)
     let entering = canvas.change
     for _ in 0..<50 where model.rendering { settle(0.1) }
     canvas.settleOpening()
@@ -182,9 +183,9 @@ enum ContactPageTests {
     if case .edit(true, _)? = entering?.kind { enteringKind = true }
     if case .edit(false, _)? = leaving?.kind { leavingKind = true }
     try check(enteringKind && settling && leavingKind && canvas.change == nil && model.tool == .select,
-      "into a frame's crop it settles among its surroundings, and out of it the crop grows to fill the view")
-    // Out of the crop again before its view came: nothing changed on the canvas, nothing plays.
-    model.useTool(.crop)
+      "into picking the base it settles among its surroundings, and out of it the crop grows to fill the view")
+    // Out of it again before its view came: nothing changed on the canvas, nothing plays.
+    model.useTool(.base)
     let entryWaiting = canvas.change.map { !$0.started } ?? false
     model.useTool(.select)
     let nothingPlayed = canvas.change == nil
@@ -192,7 +193,7 @@ enum ContactPageTests {
     settle(0.3)
     canvas.settleOpening()
     try check(entryWaiting && nothingPlayed && canvas.change == nil && model.tool == .select,
-      "out of the crop again before its view comes, nothing plays")
+      "out of picking the base again before its view comes, nothing plays")
     func press(_ key: UInt16) {
       canvas.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
         windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: key)!)
