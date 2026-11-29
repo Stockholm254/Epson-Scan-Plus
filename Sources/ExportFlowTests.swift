@@ -98,11 +98,19 @@ enum ExportFlowTests {
     // Exporting two: each stamped, the third not.
     let out = root.appendingPathComponent("out", isDirectory: true)
     var done = false
+    // What the Dock icon would show, set by the model with no window updating.
+    var docked = [String?](), bounces = 0
+    m.dockShows = { badge, ended in
+      docked.append(badge)
+      if ended { bounces += 1 }
+    }
     m.export(items: [m.frames[0], m.frames[1]], to: out) { done = true }
     try check(m.exporting && m.exportProgress.total == 2 && m.exportProgress.waiting.count + (m.exportProgress.writing == nil ? 0 : 1) <= 2,
       "while it runs the progress counts the two")
     for _ in 0..<200 where !done { settle() }
     try check(done && !m.exporting && m.exportProgress == ExportProgress(), "when it ends the progress goes back to nothing")
+    try check(docked == ["0/2", "1/2", "2/2", nil] && bounces == 1 && m.dockBadge == nil,
+      "the Dock icon counts the frames as they are written and is cleared once, with no window: \(docked)")
     try check(m.exportMark(m.frames[0]) == .exported && m.exportMark(m.frames[1]) == .exported && m.exportMark(m.frames[2]) == .notExported
       && m.exportStamps[ids[0]].map { fm.fileExists(atPath: $0.file) } == true,
       "the two exported are marked exported, with the files they wrote")

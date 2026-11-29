@@ -308,8 +308,9 @@ final class AppModel: ObservableObject {
   @Published private(set) var exported: (status: String, files: [URL])?
   /// Exports finished, for the status line to show each, also one saying what the last said.
   @Published private(set) var exportsDone = 0
-  /// The exports running, frame by frame, for the status line's bar and the strip's marks.
-  @Published private(set) var exportProgress = ExportProgress()
+  /// The exports running, frame by frame, for the status line's bar, the strip's marks and the
+  /// Dock icon's count.
+  @Published private(set) var exportProgress = ExportProgress() { didSet { showDockBadge() } }
   /// What each frame was last exported with, saved with the roll.
   @Published var exportStamps = [UUID: ExportStamp]()
   /// Each frame's 快照 (`GradeSnapshot`), kept with the roll.
@@ -322,7 +323,28 @@ final class AppModel: ObservableObject {
   @Published var exporting = false
   /// The passes still to scan: one frame each, or the frames of a row scanned together.
   @Published var scanQueue = [[UUID]]()
-  @Published private(set) var scanBatch = ScanBatchProgress()
+  @Published private(set) var scanBatch = ScanBatchProgress() { didSet { showDockBadge() } }
+  /// A batch of scans takes minutes a frame, an export of a roll a while: the Dock icon counts the
+  /// frames done, and once the batch ends with the app behind another, it bounces once.
+  /// Set here as the counts change, not by the window's update (until 0.26.19): with the window
+  /// full screen on a Space not shown, the Dock still said 24/36 minutes after an export had
+  /// written all 36.
+  private func showDockBadge() {
+    let now = scanBatch.badge ?? exportProgress.badge
+    guard now != dockBadge else { return }
+    let ended = dockBadge != nil && now == nil
+    dockBadge = now
+    dockShows(now, ended)
+  }
+  /// The count on the Dock icon now.
+  private(set) var dockBadge: String?
+  /// Puts `badge` on the Dock icon and, a batch `ended` with the app behind another, bounces it
+  /// once. Not in the self-test, whose exports would count on its own icon; its checks record it.
+  var dockShows: (_ badge: String?, _ ended: Bool) -> Void = { badge, ended in
+    guard !CommandLine.arguments.contains("--self-test") else { return }
+    NSApplication.shared.dockTile.badgeLabel = badge
+    if ended, !NSApplication.shared.isActive { NSApplication.shared.requestUserAttention(.informationalRequest) }
+  }
   /// What lies under the pointer over the single frame, before the curves, for their marks: an
   /// object of its own, as the window need not update when the pointer moves.
   let curveState = CurveState()

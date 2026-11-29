@@ -287,12 +287,6 @@ struct ContentView: View {
     .onChange(of: m.convertStep) { _, step in
       if step == .demask, m.page == .convert { withAnimation(Liquid.flow) { convertSidebarShown = true } }
     }
-    // A batch of scans takes minutes a frame, an export of a roll a while: the Dock icon counts
-    // the frames done, and once the batch ends with the app behind another, it bounces once.
-    .onChange(of: m.scanBatch.badge ?? m.exportProgress.badge) { was, now in
-      NSApp.dockTile.badgeLabel = now
-      if was != nil, now == nil, !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
-    }
     .onChange(of: m.tool) { _, tool in
       // Picking neutral points calibrates the preset, whose section is in module ②'s film tab.
       if tool == .calibrate, m.page == .convert, !convertSidebarShown || m.convertStep != .demask { openCalibration() }
