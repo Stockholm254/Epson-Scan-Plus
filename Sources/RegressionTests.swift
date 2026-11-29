@@ -54,6 +54,7 @@ enum RegressionTests {
     try OriginalViewTests.run(folder: folder)
     try PointerReadoutTests.run(folder: folder)
     try SheetStepTests.run(folder: folder)
+    try SensorMarginTests.run(folder: folder)
     try MemoryTests.run(folder: folder)
     try ProxyTests.run(folder: folder)
     try CopyLightTests.run(folder: folder)

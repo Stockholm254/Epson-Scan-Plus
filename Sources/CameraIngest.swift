@@ -90,12 +90,14 @@ extension AppModel {
     Self.captureQueue.async {
       var result: Result<URL, Error>
       var sensor = false
+      var area: NormalRect?
       if raw {
         let decoded = root.appendingPathComponent("Decoded", isDirectory: true)
         let out = Self.unused(decoded.appendingPathComponent(file.deletingPathExtension().lastPathComponent + ".tif"))
         result = Result {
           try FileManager.default.createDirectory(at: decoded, withIntermediateDirectories: true)
           sensor = try Self.linearTIFF(fromRAW: file, to: out)
+          if sensor { area = SensorMargin.pictureArea(ofTIFF: out) }
           return out
         }
       } else {
@@ -103,7 +105,7 @@ extension AppModel {
       }
       DispatchQueue.main.async {
         switch result {
-        case .success(let picture): self.addCapturedFrame(picture, original: file, linear: raw, sensor: sensor)
+        case .success(let picture): self.addCapturedFrame(picture, original: file, linear: raw, sensor: sensor, pictureArea: area)
         case .failure(let error): self.errorText = "解码 \(file.lastPathComponent) 失败：\(error.localizedDescription)"
         }
       }
@@ -207,7 +209,7 @@ extension AppModel {
   /// `picture` as the roll's next frame; a RAW's is linear (input gamma 1), a JPEG's is not. Read
   /// from the `sensor`, it has the copy light's crosstalk taken out, or not, as the roll's other
   /// such frames have, or as last chosen for a roll's first.
-  func addCapturedFrame(_ picture: URL, original: URL, linear: Bool, sensor: Bool = false) {
+  func addCapturedFrame(_ picture: URL, original: URL, linear: Bool, sensor: Bool = false, pictureArea: NormalRect? = nil) {
     let info = ImagePipeline.shared.info(picture)
     // The long side taken as the 36 mm of a 135 frame filling it, kept for rolls without a format;
     // with one, the frame's size on the film is read from its picture as the format gives it
@@ -223,6 +225,9 @@ extension AppModel {
     if frames.contains(where: { $0.adjustments.isSlide }) || (frames.isEmpty && startsAsSlides == true) { f.adjustments.setReversal(true) }
     else if monochromeRoll { f.adjustments.setMonochrome(true) }
     f.sensorRead = sensor
+    // The lines along an edge its RAW padded with copies are left out of its crop: found as it was
+    // decoded, or else just after (`measurePictureAreas`).
+    f.pictureArea = sensor ? pictureArea : nil
     f.camera = CameraColour.model(of: original)
     // The flat field of the roll's last picture of this size (after a new blank frame, that
     // blank's); else the copy light's with the crosstalk out, or none.
@@ -256,8 +261,35 @@ extension AppModel {
     updateRollSlopes()
     saveProject()
     measureEdgeBases()
+    if sensor && pictureArea == nil { measurePictureAreas() }
     // The base's balance for the camera page, while the light is set.
     if linear { updateLastShotBalance(f.id) }
+  }
+  /// The frames read from the sensor whose padded lines are not known yet (a roll's from before
+  /// 0.26.19, a pixel-shift composite): looked for off the main thread, about 60 ms a file, then
+  /// left out of their crops and the roll saved with them.
+  func measurePictureAreas() {
+    let pending = frames.compactMap { f in f.sensorRead == true && f.pictureArea == nil ? f.sourcePath.map { (f.id, $0) } : nil }
+    guard !pending.isEmpty else { return }
+    let project = sessionURL
+    DispatchQueue.global(qos: .utility).async {
+      let found = pending.compactMap { id, path in SensorMargin.pictureArea(ofTIFF: URL(fileURLWithPath: path)).map { (id, $0) } }
+      DispatchQueue.main.async {
+        guard self.sessionURL == project, !found.isEmpty else { return }
+        var cropped = false
+        for (id, area) in found {
+          guard let i = self.frames.firstIndex(where: { $0.id == id }), self.frames[i].pictureArea == nil else { continue }
+          let before = self.frames[i].rect
+          self.frames[i].pictureArea = area
+          cropped = cropped || self.frames[i].rect != before
+        }
+        if cropped {
+          self.refresh()
+          self.updateThumbnails()
+        }
+        self.saveProject()
+      }
+    }
   }
   /// Shows `text` over the live view for three seconds, unless another note takes its place.
   func toast(_ text: String) {

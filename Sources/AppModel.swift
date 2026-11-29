@@ -7211,6 +7211,7 @@ final class AppModel: ObservableObject {
       registerMissingLevels()
       measureEdgeBases()
     }
+    measurePictureAreas()
   }
   func openEpson() {
     scanner.close()

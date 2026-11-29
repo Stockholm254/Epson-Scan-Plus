@@ -912,6 +912,11 @@ struct FilmFrame: Identifiable, Codable {
     // The de-masking region stays where it lay on the film as the crop changes, cut to the new
     // crop; it follows the picture again once less than 2% of it is left inside.
     didSet {
+      // Never past the file's picture: the lines a camera's RAW pads are no part of it.
+      if let area = pictureArea, !area.covers(rect) {
+        let inside = NormalRect(rect.cg.intersection(area.cg))
+        if inside.width > 0, inside.height > 0 { rect = inside }
+      }
       guard rect != oldValue, let region = adjustments.analysisRegion, rect.width > 0, rect.height > 0 else { return }
       let onFilm = region.mapped(into: oldValue).cg.intersection(rect.cg)
       guard !onFilm.isNull, onFilm.width > rect.width * 0.02, onFilm.height > rect.height * 0.02 else {
@@ -946,6 +951,17 @@ struct FilmFrame: Identifiable, Codable {
   /// system's RAW engine, which applies the camera's colour matrix). Nil in projects from before
   /// it was recorded, until the file is looked at.
   var sensorRead: Bool? = nil
+  /// The part of the file (`sourcePath`) that is picture, 0–1 from its top left, for a frame read
+  /// from a camera's sensor: its RAW pads lines along an edge with copies (`SensorMargin`), kept
+  /// out of the crop and so out of the picture shown, measured and exported. `.full` where none
+  /// is padded; nil not looked for.
+  var pictureArea: NormalRect? = nil {
+    didSet {
+      guard let area = pictureArea, !area.covers(rect) else { return }
+      let inside = NormalRect(rect.cg.intersection(area.cg))
+      if inside.width > 0, inside.height > 0 { rect = inside }
+    }
+  }
   /// Which of its roll's previews a scanned frame lies on (`DeskProject.previews`), each holder
   /// load its own: nil or 0 the first, the project's own overview; 1 the next, and so on.
   var preview: Int? = nil
