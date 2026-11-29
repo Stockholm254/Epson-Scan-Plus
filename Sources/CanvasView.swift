@@ -1185,9 +1185,7 @@ final class FilmCanvasView: NSView {
         // Kept in the frame's whole picture (a camera's) or its crop (a scan's): placed in the part
         // shown, its crop or, while picking, its surroundings. Drawn as if in the crop, a camera
         // frame's base showed off where it was picked, a frame turned the more so.
-        var shownSettings = s
-        if model.editingSingle { shownSettings.angle = nil }
-        drawBasePick(AppModel.basePickShown(picked, frame: frame, shown: model.shownRegion(frame)), settings: shownSettings,
+        drawBasePick(AppModel.basePickShown(picked, frame: frame, shown: model.shownRegion(frame)), settings: shownSettings(frame),
           aspect: model.shownAspect(frame))
       }
     }
@@ -1461,14 +1459,14 @@ final class FilmCanvasView: NSView {
   /// Neutral points at their spots in the frame's source, through its crop, turn and mirror: a
   /// white ring each, and its number as listed.
   private func drawNeutralMarks(_ marks: [(number: Int, at: CGPoint)], frame: FilmFrame, aspect: Double?) {
-    let r = imageRect, crop = frame.rect
+    let r = imageRect, crop = model?.shownRegion(frame) ?? frame.rect, shown = shownSettings(frame)
     NSGraphicsContext.saveGraphicsState()
     NSBezierPath(rect: r).addClip()
     let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
     for mark in marks {
       let q = CGPoint(x: (mark.at.x - crop.x) / max(1e-6, crop.width), y: (mark.at.y - crop.y) / max(1e-6, crop.height))
       guard (0...1).contains(q.x), (0...1).contains(q.y) else { continue }
-      let d = ImageGeometry.display(q, settings: frame.adjustments, aspect: aspect)
+      let d = ImageGeometry.display(q, settings: shown, aspect: aspect)
       let c = CGPoint(x: r.minX + d.x * r.width, y: r.minY + d.y * r.height)
       let ring = NSBezierPath(ovalIn: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14))
       ring.lineWidth = 3
@@ -1486,17 +1484,27 @@ final class FilmCanvasView: NSView {
     }
     NSGraphicsContext.restoreGraphicsState()
   }
+  /// The frame's settings as the canvas draws its picture: while its crop or base is edited on its
+  /// surroundings, neither straightened nor cropped, only turned by quarters and mirrored. With the
+  /// crop (②'s too from 0.26.20) left in, the marks there landed off where they belong.
+  private func shownSettings(_ frame: FilmFrame) -> Adjustments {
+    var s = frame.adjustments
+    if model?.editingSingle == true { (s.angle, s.composition) = (nil, nil) }
+    return s
+  }
   /// A ring round each spot of dust, through the frame's crop, turn and mirror: solid where it is
   /// filled, dotted where it is kept, or all dotted while the frame's dust is left in.
   private func drawDust(_ dust: DustState, frame: FilmFrame, aspect: Double?) {
-    let r = imageRect, crop = frame.rect
+    // In the part of the picture shown: its crop, or its surroundings while the base is picked
+    // (drawn in the crop then, the rings lay over the frames beside it and the film's edge).
+    let r = imageRect, crop = model?.shownRegion(frame) ?? frame.rect, shown = shownSettings(frame)
     NSGraphicsContext.saveGraphicsState()
     NSBezierPath(rect: r).addClip()
     for spot in dust.spots {
       let b = spot.box
       let corners = [(b.x, b.y), (b.x + b.width, b.y), (b.x, b.y + b.height), (b.x + b.width, b.y + b.height)].map { x, y in
         let q = CGPoint(x: (x - crop.x) / max(1e-6, crop.width), y: (y - crop.y) / max(1e-6, crop.height))
-        let d = ImageGeometry.display(q, settings: frame.adjustments, aspect: aspect)
+        let d = ImageGeometry.display(q, settings: shown, aspect: aspect)
         return CGPoint(x: r.minX + d.x * r.width, y: r.minY + d.y * r.height)
       }
       let xs = corners.map(\.x), ys = corners.map(\.y)
@@ -1525,12 +1533,10 @@ final class FilmCanvasView: NSView {
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current?.cgContext.setAlpha(CGFloat(opacity))
     // In the part of the picture shown: its crop, or its surroundings while the base is picked.
-    let r = imageRect, crop = model?.shownRegion(frame) ?? frame.rect
-    var shownSettings = frame.adjustments
-    if model?.editingSingle == true { shownSettings.angle = nil }
+    let r = imageRect, crop = model?.shownRegion(frame) ?? frame.rect, shown = shownSettings(frame)
     func onScreen(_ p: CGPoint) -> CGPoint {
       let q = CGPoint(x: (p.x - crop.x) / max(1e-6, crop.width), y: (p.y - crop.y) / max(1e-6, crop.height))
-      let d = ImageGeometry.display(q, settings: shownSettings, aspect: aspect)
+      let d = ImageGeometry.display(q, settings: shown, aspect: aspect)
       return CGPoint(x: r.minX + d.x * r.width, y: r.minY + d.y * r.height)
     }
     let amber = NSColor(calibratedRed: 0.95, green: 0.71, blue: 0.38, alpha: 1)

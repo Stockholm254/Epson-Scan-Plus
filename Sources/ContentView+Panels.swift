@@ -20,25 +20,34 @@ extension ContentView {
         }
       }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.vertical, 10)
       Divider()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          // One tab over the other as they change, cross-fading, not one under the other.
-          ZStack(alignment: .topLeading) {
-            if panelsAt.page == .capture {
-              switch m.captureSource {
-              case .scanner: scanTab.transition(.opacity)
-              case .camera: cameraTab.transition(.opacity)
-              }
-            } else {
-              switch panelsAt.step {
-              case .demask: filmTab.transition(.opacity)
-              case .grade: outputTab.transition(.opacity)
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 18) {
+            // One tab over the other as they change, cross-fading, not one under the other.
+            ZStack(alignment: .topLeading) {
+              if panelsAt.page == .capture {
+                switch m.captureSource {
+                case .scanner: scanTab.transition(.opacity)
+                case .camera: cameraTab.transition(.opacity)
+                }
+              } else {
+                switch panelsAt.step {
+                case .demask: filmTab.transition(.opacity)
+                case .grade: outputTab.transition(.opacity)
+                }
               }
             }
-          }
-          .animation(.easeInOut(duration: 0.18), value: m.captureSource)
-          Spacer(minLength: 16)
-        }.padding(16).buttonStyle(.bordered).controlSize(.small)
+            .animation(.easeInOut(duration: 0.18), value: m.captureSource)
+            Spacer(minLength: 16)
+          }.padding(16).buttonStyle(.bordered).controlSize(.small)
+        }
+        // Into the crop (R) or the de-masking region in ②, their section brought into view as it
+        // opens: it lies last in the column, under the film, its calibration and the chart, and
+        // opened there past the window's bottom, its ratio and straightening out of sight.
+        .onChange(of: m.composing || m.tool == .region) { _, on in
+          guard on, m.page == .convert, m.convertStep == .demask else { return }
+          DispatchQueue.main.async { withAnimation(Liquid.flow) { proxy.scrollTo(Self.cropSectionID, anchor: .top) } }
+        }
       }
     }
   }

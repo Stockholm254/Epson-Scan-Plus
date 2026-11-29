@@ -94,5 +94,14 @@ enum SensorMarginTests {
     let saved = try JSONDecoder().decode(DeskProject.self, from: Data(contentsOf: url)).frames.first
     try check(opened && model.frames.first?.pictureArea == found && model.frames.first?.rect == found && saved?.pictureArea == found,
       "an older roll's frame read from the sensor opens at once, then has its padding found off the main thread, its crop left inside and the roll saved")
+
+    // Picking the base shows the frame among its surroundings: the file's picture, its padding not.
+    if let frame = model.frames.first {
+      let context = try model.contextSource(for: frame)
+      let wide = Double(context.image.width) / Double(context.image.height)
+      let shape = Double(w) * found.width / (Double(h) * found.height)
+      try check(context.region == found && abs(wide - shape) < 0.02,
+        "picking the base shows the file's picture round the frame, its padded columns left out (\(context.image.width) × \(context.image.height))")
+    }
   }
 }

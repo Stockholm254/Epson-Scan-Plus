@@ -153,5 +153,16 @@ enum FrameCropTests {
       .allSatisfy { abs($0.0.x - $0.1.x) < 1e-6 && abs($0.0.y - $0.1.y) < 1e-6 }
     try check(could && after.rect == .full && after.adjustments.composition != nil && kept2 && !model.canRestoreRange,
       "还原范围 widens an older frame's extent to its whole picture, its crop kept where it was on the film")
+
+    // 整卷: every picture of the roll so cut at once, as one edit that ⌘Z takes back whole.
+    let cut = NormalRect(x: 0.05, y: 0.04, width: 0.85, height: 0.9)
+    for i in [0, 2, 3] { model.frames[i].rect = cut }
+    model.select(model.frames[0].id)
+    let toRestore = model.rangesToRestore
+    model.restoreRange(roll: true)
+    let opened = model.frames.allSatisfy { $0.rect == .full }
+    edits.undo()
+    try check(toRestore == 3 && opened && [0, 2, 3].allSatisfy { model.frames[$0].rect == cut } && model.frames[1].rect == .full,
+      "还原范围 整卷 opens every older picture of the roll at once, and ⌘Z puts them all back (\(toRestore) to open)")
   }
 }

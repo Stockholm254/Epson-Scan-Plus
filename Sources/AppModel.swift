@@ -1017,27 +1017,37 @@ final class AppModel: ObservableObject {
   }
   /// A picture a file each cut to part of its file in ② before the two crops were one (or by
   /// pasting it): its whole picture may be cropped again once its extent is.
-  var canRestoreRange: Bool {
-    guard let f = selected, f.sourcePath != nil else { return false }
-    return !f.rect.covers(f.pictureArea ?? .full)
+  var canRestoreRange: Bool { selected.map(Self.rangeRestorable) ?? false }
+  static func rangeRestorable(_ f: FilmFrame) -> Bool {
+    f.sourcePath != nil && !f.rect.covers(f.pictureArea ?? .full)
   }
+  /// How many of the roll's pictures `restoreRange(roll: true)` would open up.
+  var rangesToRestore: Int { frames.filter(Self.rangeRestorable).count }
   /// The frame's extent back to its whole picture, its crop kept where it is on the film: the
   /// crop may then take in what lay outside, and the de-masking reads the whole picture (less its
-  /// outer 5%, inside the film's edge), so the colours may move a little.
-  func restoreRange() {
-    guard canRestoreRange, let i = selectedIndex, !isWorking else { return }
-    let f = frames[i], whole = f.pictureArea ?? .full, degrees = f.adjustments.angle ?? 0
-    guard let fromAspect = frameAspect(f), let toAspect = aspect(of: whole, in: f) else { return }
-    let box = Self.movedComposition(f.adjustments.composition, degrees: degrees, from: f.rect, fromAspect: fromAspect, to: whole, toAspect: toAspect)
+  /// outer 5%, inside the film's edge), so the colours may move a little. `roll`, every such
+  /// picture of the roll, as one edit.
+  func restoreRange(roll: Bool = false) {
+    guard !isWorking else { return }
+    let targets = roll ? frames.indices.filter { Self.rangeRestorable(frames[$0]) } : selectedIndex.map { canRestoreRange ? [$0] : [] } ?? []
+    guard !targets.isEmpty else { return }
     recordEdit("还原范围", key: UUID().uuidString)
-    frames[i].rect = whole
-    frames[i].adjustments.composition = Self.storedComposition(box, degrees: degrees, aspect: toAspect)
+    var done = 0
+    for i in targets {
+      let f = frames[i], whole = f.pictureArea ?? .full, degrees = f.adjustments.angle ?? 0
+      guard let fromAspect = frameAspect(f), let toAspect = aspect(of: whole, in: f) else { continue }
+      let box = Self.movedComposition(f.adjustments.composition, degrees: degrees, from: f.rect, fromAspect: fromAspect, to: whole, toAspect: toAspect)
+      frames[i].rect = whole
+      frames[i].adjustments.composition = Self.storedComposition(box, degrees: degrees, aspect: toAspect)
+      done += 1
+    }
     updateRollBase()
     updateRollSlopes()
     refresh()
     updateThumbnails()
     saveProject()
-    status = "画面范围还原到整张：裁切不变，可以裁到原来的范围以外；片基、白平衡和色阶改按整张读，颜色可能变一点 · ⌘Z 撤销"
+    status = (roll ? "\(done) 张的画面范围还原到整张" : "画面范围还原到整张")
+      + "：裁切不变，可以裁到原来的范围以外；片基、白平衡和色阶改按整张读，颜色可能变一点 · ⌘Z 撤销"
   }
   /// The crop and straightening back to none, as Lightroom's 复位 of its crop.
   func resetComposition() {
@@ -4228,7 +4238,11 @@ final class AppModel: ObservableObject {
   func contextSource(for frame: FilmFrame) throws -> (image: CGImage, region: NormalRect) {
     let pipe = ImagePipeline.shared
     if let path = frame.sourcePath {
-      return (try load(URL(fileURLWithPath: path), maxDimension: 3000, crosstalk: frame.crosstalk, flat: frame.flatField), .full)
+      let whole = try load(URL(fileURLWithPath: path), maxDimension: 3000, crosstalk: frame.crosstalk, flat: frame.flatField)
+      // The file's picture only: a RAW's padded columns (`SensorMargin`) are no part of it and
+      // showed round it as a barcode while the base was picked.
+      guard let area = frame.pictureArea, area != .full else { return (whole, .full) }
+      return (try pipe.crop(whole, rect: area), area)
     }
     if let path = frame.scanPath, frame.hasFullResolution {
       let scan = try load(URL(fileURLWithPath: path), maxDimension: 3000)

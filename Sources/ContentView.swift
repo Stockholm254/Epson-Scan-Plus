@@ -884,6 +884,8 @@ struct ContentView: View {
   }
   /// Module ②'s sidebar's first tab: the film and where its slopes come from, the film base and
   /// the frame's extent, which are set once for a roll or a frame, before the picture is worked on.
+  /// The crop's section in ②'s sidebar, scrolled to as the crop or the region is taken up.
+  static let cropSectionID = "section.composition"
   var filmTab: some View {
     // In the order the user put them (dragged by their grips), else the film, calibrating its
     // preset, its base, the frame's extent. A slide has no channel slopes and no mask to divide
@@ -898,7 +900,7 @@ struct ContentView: View {
         case "calibration": calibrationSection
         case "chart": chartSection
         case "base": baseSection.disabled(frameControlsOff)
-        case "frame": cropSection(demasking: true).disabled(frameControlsOff)
+        case "frame": cropSection(demasking: true).disabled(frameControlsOff).id(Self.cropSectionID)
         default: EmptyView()
         }
       }
@@ -1447,8 +1449,14 @@ struct ContentView: View {
         // Cropped, 「已裁」 (the angle too in its tooltip): beside the section's name and its key there
         // is room for some two characters at the inspector's usual width; 「已裁切 +6.0°」 pushed the
         // name to 「裁切与…」, and 「已裁切」 itself was cut to 「已…」.
-        Text(summary.short).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
-          .layoutPriority(-1).help("这张" + summary.full + "；「还原」回到整幅画面、不拉直")
+        // Whole, else a dot in the crop key's amber: cut, it came down to a lone 「…」 (both columns
+        // are some 240 pt wide, which leaves the row about 14 pt beside the name, the key and ⓘ).
+        ViewThatFits(in: .horizontal) {
+          Text(summary.short).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+          Circle().fill(CanvasTool.crop.keyTint ?? Color.secondary).frame(width: 6, height: 6).padding(.horizontal, 2)
+          Color.clear.frame(width: 0, height: 0)
+        }
+        .layoutPriority(-1).help("这张" + summary.full + "；「还原」回到整幅画面、不拉直")
       }
       Button {
         m.useTool(m.tool == .crop ? .select : .crop)
@@ -1519,12 +1527,22 @@ struct ContentView: View {
           }
         }
         if m.canRestoreRange {
-          HStack(spacing: 6) {
-            Text("这张的颜色按以前 ② 裁的范围读").font(.system(size: 11)).foregroundStyle(.secondary)
+          // As 自动裁切's row: this one, or every such picture of the roll at once (a roll cropped
+          // in ② before 0.26.20 has most of its pictures so).
+          let others = m.rangesToRestore
+          VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+              Text("还原范围").font(.system(size: 12)).foregroundStyle(.secondary)
+              Spacer()
+              Button("本张") { m.restoreRange() }.font(.system(size: 11))
+                .help("这张的画面范围放开到整张：裁切不变，之后可以裁到原来的范围以外；片基、白平衡和色阶改按整张读，颜色可能变一点 · ⌘Z 撤销")
+              if others > 1 {
+                Button("整卷（\(others) 张）") { m.restoreRange(roll: true) }.font(.system(size: 11))
+                  .help("这一卷以前在 ② 裁过范围的 \(others) 张一起放开到整张，裁切都不变；颜色改按整张读，可能变一点 · ⌘Z 一次撤销")
+              }
+            }
+            Text("这张的颜色按 0.26.20 以前 ② 裁的范围读，裁切也只能在那个范围里").font(.system(size: 11)).foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Button("还原范围") { m.restoreRange() }.font(.system(size: 11))
-              .help("画面范围放开到整张：裁切不变，之后可以裁到原来的范围以外；片基、白平衡和色阶改按整张读，颜色可能变一点 · ⌘Z 撤销")
           }
         }
         if let f = m.selected, let px = m.exportPixels(f) {
