@@ -168,6 +168,10 @@ struct ShotFailure: Error { let message: String }
       let right = c.inspector?.maxX ?? c.middle.maxX
       return CGRect(x: c.middle.minX, y: 46, width: right - c.middle.minX, height: c.middle.height - 46)
     }
+    /// The 3D films on the labels and the shelf drawn, as they are a few seconds after it opens.
+    func drawFilms() {
+      for _ in 0..<3 { FilmRender.finish(); pump(0.4) }
+    }
     var changed = [String]()
     func save(_ image: CGImage, _ name: String, width: Int) throws {
       if try Picture.save(image, to: out.appendingPathComponent(name), width: width) { changed.append(name) }
@@ -285,6 +289,10 @@ struct ShotFailure: Error { let message: String }
       // Every frame converted, not the first few over black cells.
       var waited = 0.0
       while model.positivesLoading != nil && waited < 120 { pump(0.5); waited += 0.5 }
+      // And the strip's small copies of them, made after (`stripThumbnails`): on a busy Mac the
+      // strip showed only its frames' numbers past the fourth.
+      waited = 0
+      while model.frames.contains(where: { model.stripThumbnails[$0.id] == nil }) && waited < 60 { pump(0.5); waited += 0.5 }
       settle(2)
       try save(try Picture.capture(window, work: work), "copy-table.jpg", width: 1600)
       select("03")
@@ -316,9 +324,16 @@ struct ShotFailure: Error { let message: String }
     // The library, the window's first tab, of the shelf's rolls only; the library, the module and
     // the status line put back after.
     let status = model.status
+    // Its folder written as a new install's library, not this tool's scratch one; the note that new
+    // rolls go there folded away first, as it does after six seconds.
+    let shownPath = AppModel.shownPath
+    AppModel.shownPath = { url in url == shelfURL ? "~/Pictures/epscan" : shownPath(url) }
+    defer { AppModel.shownPath = shownPath }
     model.setLibrary(shelfURL)
     model.page = .library
     settle(3)
+    drawFilms()
+    pump(3.5)
     guard model.page == .library else { throw ShotFailure(message: "库没有打开") }
     try save(try Picture.capture(window, work: work), "library.jpg", width: 1600)
     // 新建工程's film shelf, over the library.
@@ -326,6 +341,7 @@ struct ShotFailure: Error { let message: String }
     model.profiles = FilmProfile.builtins
     model.askNewProject()
     settle(3)
+    drawFilms()
     // Its top, as wide against as high as the window's shots beside it in the README: the search,
     // the recent films, the first maker's shelf and the film chosen.
     if let sheet = window.attachedSheet {

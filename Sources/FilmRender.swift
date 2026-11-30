@@ -21,16 +21,52 @@ enum FilmRender {
   private static let queue = DispatchQueue(label: "local.epscan.film-render", qos: .userInitiated, autoreleaseFrequency: .workItem)
   private static var renderer: SCNRenderer?
 
+  /// Pictures asked for and not yet drawn, in the order they are drawn: those wanted `first` ahead
+  /// of the rest. Each is drawn once, however many ask for it.
+  private static var waiting = [Key]()
+  private static var firstWaiting = 0
+  private static var asked = [Key: (look: NewProjectSheet.Look, gauge: FilmStock.Gauge, then: [(NSImage?) -> Void])]()
+
   /// The picture, from those made, or made on the render queue and handed back on the main thread.
-  static func image(_ look: NewProjectSheet.Look, gauge: FilmStock.Gauge, points: CGSize, scale: CGFloat, completion: @escaping (NSImage?) -> Void) {
+  /// `first`: drawn before those asked for without it, as the shelf's row of films last used is,
+  /// standing at the top, above some thirty films asked for at the same moment.
+  static func image(_ look: NewProjectSheet.Look, gauge: FilmStock.Gauge, points: CGSize, scale: CGFloat, first: Bool = false,
+    completion: @escaping (NSImage?) -> Void) {
     let key = Key(look: look.renderKey, gauge: gauge, pixels: CGSize(width: (points.width * scale).rounded(), height: (points.height * scale).rounded()))
     if let made = lock.withLock({ done[key] }) { completion(made); return }
+    let new: Bool = lock.withLock {
+      if asked[key] != nil {
+        asked[key]?.then.append(completion)
+        if first, let i = waiting.firstIndex(of: key), i >= firstWaiting {
+          waiting.remove(at: i)
+          waiting.insert(key, at: firstWaiting)
+          firstWaiting += 1
+        }
+        return false
+      }
+      asked[key] = (look, gauge, [completion])
+      if first { waiting.insert(key, at: firstWaiting); firstWaiting += 1 } else { waiting.append(key) }
+      return true
+    }
+    guard new else { return }
+    // One turn of the queue for each picture asked for; each turn draws the one wanted most then.
     queue.async {
-      let made = render(look, gauge: gauge, pixels: key.pixels)
-      if let made { lock.withLock { done[key] = made } }
-      DispatchQueue.main.async { completion(made) }
+      guard let (key, job) = lock.withLock({ () -> (Key, (look: NewProjectSheet.Look, gauge: FilmStock.Gauge, then: [(NSImage?) -> Void]))? in
+        guard !waiting.isEmpty else { return nil }
+        let key = waiting.removeFirst()
+        firstWaiting = max(0, firstWaiting - 1)
+        return asked[key].map { (key, $0) }
+      }) else { return }
+      let made = render(job.look, gauge: job.gauge, pixels: key.pixels)
+      let then = lock.withLock { () -> [(NSImage?) -> Void] in
+        if let made { done[key] = made }
+        return asked.removeValue(forKey: key)?.then ?? []
+      }
+      DispatchQueue.main.async { for completion in then { completion(made) } }
     }
   }
+  /// Waits until the pictures asked for so far are drawn: for the window shots.
+  static func finish() { queue.sync {} }
   /// Readies the renderer (its Metal shaders take most of a second the first time) and draws the
   /// open roll's film for ②, on the render queue, once.
   private static var warmed = false
@@ -723,6 +759,8 @@ struct FilmObject: View {
   /// Turning on its own, whatever the pointer does: while its roll opens. Each time it becomes
   /// true it turns once more, round after round while it stays so.
   var spinning = false
+  /// Drawn before the films asked for without it (`FilmRender.image`).
+  var first = false
   @State private var image: NSImage?
   @State private var turning: (stage: FilmRender.Stage, widen: CGFloat, id: Int)?
   /// The turn's first frame is on screen: the still under it can go.
@@ -771,12 +809,13 @@ struct FilmObject: View {
       }
       .task(id: "\(look.renderKey)|\(gauge.rawValue)|\(Int(g.size.width))x\(Int(g.size.height))") {
         let size = g.size
-        await withCheckedContinuation { done in
-          FilmRender.image(look, gauge: gauge, points: size, scale: max(2, displayScale)) { made in
-            withAnimation(.easeOut(duration: 0.18)) { image = made }
-            done.resume()
-          }
+        let made = await withCheckedContinuation { done in
+          FilmRender.image(look, gauge: gauge, points: size, scale: max(2, displayScale), first: first) { done.resume(returning: $0) }
         }
+        // Asked for something else since (another gauge, as the sheet takes its roll's format): the
+        // newer picture may have come first, and this one must not cover it.
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.18)) { image = made }
       }
     }
   }

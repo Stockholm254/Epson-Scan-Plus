@@ -155,6 +155,23 @@ enum NewProjectTests {
     try check(edgeMost < 0.35 && middleOff < 0.04,
       String(format: "a film turns once round inside its wider view (most at its sides %.2f), and starts from its still picture (%.3f apart)", edgeMost, middleOff))
 
+    // Asked for while others wait (the shelf asks for some thirty as it opens), the row of films
+    // last used is drawn ahead of them; a picture asked for twice is drawn once and goes to both.
+    var order = [String]()
+    let waiting = ["Gold 200", "Ultramax 400", "ColorPlus 200", "Pro Image 100", "Ektar 100", "Portra 160"]
+    let small = CGSize(width: 31, height: 41)
+    for name in waiting {
+      FilmRender.image(NewProjectSheet.Look(maker: "Kodak", name: name, title: name, iso: 100, kind: .colour), gauge: .mm135, points: small, scale: 2) { _ in order.append(name) }
+    }
+    let used = NewProjectSheet.Look(maker: "Kodak", name: "Portra 800", title: "Portra 800", iso: 800, kind: .colour)
+    var handed = 0
+    FilmRender.image(used, gauge: .mm135, points: small, scale: 2, first: true) { _ in order.append("used"); handed += 1 }
+    FilmRender.image(used, gauge: .mm135, points: small, scale: 2, first: true) { _ in handed += 1 }
+    let deadline = Date().addingTimeInterval(30)
+    while order.count < waiting.count + 1 && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    try check((order.firstIndex(of: "used") ?? 99) <= 1 && order.count == waiting.count + 1 && handed == 2,
+      "the films last used are drawn ahead of the shelf's asked for before them (drawn \((order.firstIndex(of: "used") ?? 99) + 1) of \(order.count)), a picture asked for twice drawn once for both")
+
     // ②'s film section opens the same shelf on the open roll: its film, kind and format change together.
     model.loadProject(copyRoll.appendingPathComponent(AppModel.projectFile))
     let opened = NewProjectSheet.current(model)

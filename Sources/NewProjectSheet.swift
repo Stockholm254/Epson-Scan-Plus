@@ -43,6 +43,11 @@ struct NewProjectSheet: View {
     self.purpose = purpose
     self.preselect = preselect
     _query = State(initialValue: query)
+    // Read before the sheet is first drawn, not once it is up: the row stands at the top, and its
+    // films are drawn on the render queue in turn, so they come first, not after the shelf's.
+    _recent = State(initialValue: Self.recent(m.shelf.entries, profiles: m.profiles))
+    // The roll's format from the first, so the shelf's films are drawn once, in it.
+    _format = State(initialValue: m.format)
   }
   private var changing: Bool { purpose == .changeFilm }
 
@@ -209,7 +214,8 @@ struct NewProjectSheet: View {
       withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) { pick(item, format: used, calibration: used == nil ? .film : .this(calibration)) }
     } label: {
       VStack(spacing: 3) {
-        FilmObject(look: look, gauge: gauge, turns: true)
+        // Those last used, in the row at the top, drawn first.
+        FilmObject(look: look, gauge: gauge, turns: true, first: used != nil)
           .frame(width: 70, height: 92)
           // Calibrations of the film, on a tab: where it was calibrated, or how many there are.
           .overlay(alignment: .topTrailing) {
@@ -252,7 +258,7 @@ struct NewProjectSheet: View {
   private var chosen: some View {
     let look = self.look(taken)
     return HStack(alignment: .center, spacing: 16) {
-      FilmObject(look: look, gauge: gauge(for: choice), turns: true).frame(width: 84, height: 112).zIndex(1)
+      FilmObject(look: look, gauge: gauge(for: choice), turns: true, first: true).frame(width: 84, height: 112).zIndex(1)
       VStack(alignment: .leading, spacing: 5) {
         if let maker = look.maker { Text(maker).font(.system(size: 11)).foregroundStyle(.secondary) }
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -522,7 +528,7 @@ struct NewProjectSheet: View {
     var calibration: String? = nil
   }
   /// The films of the rolls last begun in the library, newest first, each once in each gauge: read
-  /// as the sheet opens (the library stays as it is under it), not on every redraw.
+  /// as the sheet is made (the library stays as it is under it), not on every redraw.
   @State private var recent: [Used] = []
   /// The films of the rolls in `entries`, newest first and at most `limit`: a calibration of this
   /// Mac as its film (and the calibration with it), else the roll's film in the catalog, else its
@@ -653,7 +659,6 @@ struct NewProjectSheet: View {
   /// As last chosen: the roll's preset when it is one of this Mac's, else its film in the catalog,
   /// else its name.
   private func start() {
-    recent = Self.recent(m.shelf.entries, profiles: m.profiles)
     format = m.format
     edges = m.filmEdges
     let now = Self.current(m)

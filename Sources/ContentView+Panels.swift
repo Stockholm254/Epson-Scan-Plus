@@ -94,7 +94,7 @@ extension ContentView {
       Divider()
       titled("存储", symbol: "externaldrive", info:
         "每次预览或导入会在这里新建工程文件夹：原始负片在 Originals，自动导出的正片在 Exports。更改位置只影响之后新建的工程。")
-      Text((m.libraryURL.path as NSString).abbreviatingWithTildeInPath).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+      Text(AppModel.shownPath(m.libraryURL)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
         .lineLimit(3).truncationMode(.middle).textSelection(.enabled)
       HStack {
         Button("选择…") { m.chooseLibrary() }

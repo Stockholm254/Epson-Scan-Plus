@@ -1404,8 +1404,11 @@ final class AppModel: ObservableObject {
   func setLibrary(_ url: URL) {
     libraryURL = url
     preferences.libraryPath = url.standardizedFileURL == Preferences.defaultLibraryURL.standardizedFileURL ? nil : url.path
-    status = "新工程将保存到 \(url.path)"
+    status = "新工程将保存到 \(Self.shownPath(url))"
   }
+  /// A folder as the window writes it: one in the home folder from 「~」, as the Finder does, not
+  /// from the account's name. The window shots set it to the library a new install has.
+  static var shownPath: (URL) -> String = { ($0.path as NSString).abbreviatingWithTildeInPath }
   func chooseLibrary() {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false

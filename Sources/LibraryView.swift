@@ -121,7 +121,7 @@ struct LibraryPage: View {
         drawer
       }
       HStack {
-        Text(m.libraryURL.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+        Text(AppModel.shownPath(m.libraryURL)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
           .lineLimit(1).truncationMode(.middle)
         Spacer()
         Text("双击打开 · 停在一格上放大 · 右键重命名 · 标签上的 🗑 移到废纸篓").font(.system(size: 11)).foregroundStyle(.secondary)
