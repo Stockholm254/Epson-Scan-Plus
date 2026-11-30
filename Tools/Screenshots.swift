@@ -103,8 +103,13 @@ struct ShotFailure: Error { let message: String }
     let defaults = UserDefaults(suiteName: suite)!
     defaults.setPersistentDomain(UserDefaults.standard.persistentDomain(forName: "local.epscan.mac") ?? [:], forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
-    // The scanner set for colour negatives, as a new install has it, whatever the user scanned last.
-    for key in ["leftWidth", "rightWidth", "stripFrameHeight", "loupeStyle", "loupeField", "contactLandscape", "loupeShown", "scanReversal"] {
+    // The scanner set for colour negatives, as a new install has it, whatever the user scanned last;
+    // and the export as a new install's, into the roll's Exports: never the user's own folder, name
+    // or notice in a public picture (③ 输出 showed the folder last exported to).
+    for key in [
+      "leftWidth", "rightWidth", "stripFrameHeight", "loupeStyle", "loupeField", "contactLandscape", "loupeShown", "scanReversal",
+      "lastExportFolder", "exportArtist", "exportCopyright", "exportNameTemplate",
+    ] {
       defaults.removeObject(forKey: key)
     }
     // The views' own switches live in this tool's standard defaults; set here, removed after.
@@ -225,37 +230,39 @@ struct ShotFailure: Error { let message: String }
     try save(main, "main-window.jpg", width: 1600)
     if let cut = Picture.crop(main, to: workArea(Picture.columns(window)), window: window) { try save(cut, "loupe.jpg", width: 1400) }
 
-    // The same with the left panel open, the areas numbered: ③'s, the export.
+    // The areas numbered, in ②: its contact view keeps both side panels and the strip, which ③'s
+    // puts away (`sheetFocus`). The left panel is ② 胶片与预设, 预设标定 unfolded.
     let calibrationFolded = sections(["calibration": true])
     standard.set(true, forKey: "convertSidebarShown")
-    settle(1.5)
+    model.convertStep = .demask
+    settle(2)
     freshStatus()
-    let whole = try Picture.capture(window, work: work)
+    let filmPanel = try Picture.capture(window, work: work)
     let columns = Picture.columns(window)
-    try save(Picture.numbered(whole, window: window, columns: columns), "main-annotated.jpg", width: 2000)
-    let outputPanel = whole
+    try save(Picture.numbered(filmPanel, window: window, columns: columns), "main-annotated.jpg", width: 2000)
+
+    // ③ 输出 beside the roll's frame on its own: on the contact sheet it is put away too.
+    model.convertStep = .grade
+    model.toggleLoupe(false)
+    select(frame)
+    model.showSingle(true)
+    settle(2)
+    let outputPanel = try Picture.capture(window, work: work)
+    let outputColumns = Picture.columns(window)
 
     // The left panels side by side: ① V850, ② 胶片与预设 with 预设标定 unfolded, ③ 输出.
-    model.convertStep = .demask
-    settle(1.5)
-    let filmPanel = try Picture.capture(window, work: work)
-    model.convertStep = .grade
-    settle()
     // Each from below the window's buttons.
     func panel(_ rect: CGRect?) -> CGRect? { rect.map { CGRect(x: $0.minX, y: 46, width: $0.width, height: $0.maxY - 46) } }
     let panels = [
       Picture.crop(capturePanel, to: panel(captureColumns.sidebar), window: window),
       Picture.crop(filmPanel, to: panel(columns.sidebar), window: window),
-      Picture.crop(outputPanel, to: panel(columns.sidebar), window: window),
+      Picture.crop(outputPanel, to: panel(outputColumns.sidebar), window: window),
     ].compactMap { $0 }
     if panels.count == 3, let row = Picture.sideBySide(panels) { try save(row, "panels.jpg", width: 1600) }
     calibrationFolded()
     standard.set(false, forKey: "convertSidebarShown")
 
     // The single view, the roll's frame.
-    model.toggleLoupe(false)
-    select(frame)
-    model.showSingle(true)
     settle(2)
     try save(try Picture.capture(window, work: work), "single-view.jpg", width: 1600)
 
@@ -472,12 +479,14 @@ enum Picture {
     let marks: [(Int, CGPoint)] = [
       (1, CGPoint(x: mid.maxX - 120, y: 26)),
       (2, CGPoint(x: side.midX + side.width * 0.25, y: 120)),
-      (3, CGPoint(x: mid.midX, y: 89)),
+      // The bar over the picture: its tools (3) at the right, the sheet's 负片 / 正片 and turn (9) in
+      // the middle, each hung just below it.
+      (3, CGPoint(x: mid.maxX - 202, y: 122)),
       (4, CGPoint(x: mid.minX + mid.width * 0.62, y: mid.minY + (h - 170) * 0.40)),
-      (6, CGPoint(x: ins.midX + ins.width * 0.1, y: 120)),
+      (6, CGPoint(x: ins.midX, y: 360)),
       (7, CGPoint(x: mid.minX + mid.width * 0.5, y: h - 66)),
       (8, CGPoint(x: mid.minX + mid.width * 0.5, y: h - 14)),
-      (9, CGPoint(x: mid.maxX - 85, y: h - 217)),
+      (9, CGPoint(x: mid.midX, y: 122)),
     ] + (loupe.map { [(5, $0)] } ?? [])
     guard let ctx = context(image.width, image.height) else { return image }
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
