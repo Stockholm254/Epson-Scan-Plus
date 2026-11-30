@@ -86,6 +86,12 @@ enum RollCheckTests {
     let denser = model.rollCheck.first { $0.id == "base-denser" }
     try check(denser?.fix == .pickBase(model.frames[2].id) && denser?.detail.contains("03") == true,
       "and when a frame has film clearer than its base, naming it")
+    // 这卷不再提醒: out of the row, to the mark by the title, while it holds; told again on asking.
+    model.quietCheck("base-denser", true)
+    let quietened = model.rollCheckShown.isEmpty && model.rollCheckQuiet.map(\.id) == ["base-denser"] && model.quietChecks == ["base-denser"]
+    model.quietCheck("base-denser", false)
+    try check(quietened && model.rollCheckShown.map(\.id) == ["base-denser"] && model.rollCheckQuiet.isEmpty,
+      "a check quietened on the roll leaves the inspector's row for the mark by its title, and comes back when told again")
     model.frameFigures = figures(darkest: RGB(r: 0.08, g: 0.05, b: 0.07))
     let sheet = model.conversionProfile.slopes
     for i in model.frames.indices { model.frames[i].adjustments.rollSlopes = RGB(r: sheet.r * 1.3, g: sheet.g, b: sheet.b) }

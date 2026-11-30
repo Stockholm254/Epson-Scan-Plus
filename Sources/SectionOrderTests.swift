@@ -24,13 +24,14 @@ enum SectionOrderTests {
       && SectionOrder.place("tone", at: "tone", in: order) == order,
       "a section put at another's place goes after it coming from above, before it from below")
     // Let go in a gap: 0 above the first, 8 under the last; the gaps either side of it leave it
-    // be; on a slide's film column the frame's extent let go above the film passes the hidden ones.
+    // be; on a slide's ② column, which has no base, the dust let go above the frame's extent goes
+    // there, the hidden base keeping its place.
     try check(SectionOrder.drop("tone", atGap: 4, in: order, shown: order) == ["balance", "levels", "colour", "tone", "mixer", "grading", "curves", "sharpening"]
       && SectionOrder.drop("curves", atGap: 0, in: order, shown: order) == ["curves", "balance", "tone", "levels", "colour", "mixer", "grading", "sharpening"]
       && SectionOrder.drop("balance", atGap: 8, in: order, shown: order) == ["tone", "levels", "colour", "mixer", "grading", "curves", "sharpening", "balance"]
       && SectionOrder.drop("tone", atGap: 1, in: order, shown: order) == order && SectionOrder.drop("tone", atGap: 2, in: order, shown: order) == order
       && SectionOrder.drop("tone", atGap: 9, in: order, shown: order) == order
-      && SectionOrder.drop("frame", atGap: 0, in: SectionColumn.film.defaults, shown: ["film", "frame"]) == ["frame", "film", "calibration", "chart", "base"],
+      && SectionOrder.drop("dust", atGap: 0, in: SectionColumn.demask.defaults, shown: ["frame", "dust"]) == ["base", "dust", "frame", "input"],
       "a section let go in a gap goes there; let go next to itself it stays")
     // The gap is the one above the first section whose middle is under the pointer; its line
     // lies on that section's divider, or half the spacing over the first and under the last.
@@ -59,12 +60,17 @@ enum SectionOrderTests {
       && measured.first.map { abs($0.minY) < 0.5 && $0.width > 200 } == true
     try check(stacked, "a column measures its sections in its own space, one under another, 16 points apart")
     window.contentView = nil
-    // Moved by its menu among those shown: on a slide the film column shows no calibration or
-    // base, so the frame's extent moved up goes above the film, past the hidden ones.
+    // Moved by its menu among those shown: with a section hidden between them, the chart moved up
+    // goes above the film, past the hidden one.
     let film = SectionColumn.film.defaults
-    let up = SectionOrder.move("frame", by: -1, in: film, shown: ["film", "frame"])
-    try check(up.firstIndex(of: "frame")! < up.firstIndex(of: "film")! && SectionOrder.move("film", by: -1, in: film, shown: film) == film,
+    let up = SectionOrder.move("chart", by: -1, in: film, shown: ["film", "chart"])
+    try check(up.firstIndex(of: "chart")! < up.firstIndex(of: "film")! && SectionOrder.move("film", by: -1, in: film, shown: film) == film,
       "上移 moves a section past the one above it among those shown; the top one stays")
+    // The roll's in the sidebar, the frame's in the inspector; an order saved when ②'s base and
+    // extent were in the sidebar still shows them, at the top of the inspector's column.
+    try check(!film.contains("base") && !film.contains("frame")
+      && SectionOrder.order(saved: "input,dust", defaults: SectionColumn.demask.defaults) == ["base", "frame", "input", "dust"],
+      "②'s base and frame extent are the inspector's sections, kept there under an order saved before they moved")
     // Kept where the app keeps its settings: written, read back, and cleared to the default.
     let suite = "local.epscan.section-order-test"
     UserDefaults().removePersistentDomain(forName: suite)

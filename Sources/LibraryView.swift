@@ -73,6 +73,16 @@ struct LibraryPage: View {
   @ObservedObject var shelf: LibraryShelf
   @Environment(\.colorScheme) private var scheme
   @AppStorage("libraryStacks") private var stacks = true
+  /// How large the pages lie in the drawer, 1 the app's own size (some 250–330 points across):
+  /// larger to see each roll's frames, smaller to see more rolls, as Photos' and Finder's slider.
+  @AppStorage("librarySleeveScale") private var sleeveScale = 1.0
+  static let sleeveScales = 0.8...2.0
+  /// The pages a step larger or smaller (⌘+ / ⌘−), in the range.
+  func zoomSleeves(_ by: Double) {
+    withAnimation(Liquid.flow) {
+      sleeveScale = min(Self.sleeveScales.upperBound, max(Self.sleeveScales.lowerBound, ((sleeveScale + by) * 10).rounded() / 10))
+    }
+  }
   @State private var renaming: RollEntry?
   /// The roll others are to be merged into (`MergeSheet`), and a stack to merge into its newest.
   @State private var merging: RollEntry?
@@ -205,6 +215,22 @@ struct LibraryPage: View {
           Text("全部").tag(RollSource?.none)
           ForEach(RollSource.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
         }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+        // The pages' size: their frames, 240 pixels each, stay sharp up to twice the size.
+        HStack(spacing: 5) {
+          Image(systemName: "square.grid.3x2").font(.system(size: 10)).foregroundStyle(.secondary)
+          Slider(value: $sleeveScale, in: Self.sleeveScales).frame(width: 80).controlSize(.small)
+            .accessibilityLabel("卡片大小")
+          Image(systemName: "square.grid.2x2").font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+        .help("卡片大小：往右放大，看清每卷的画面；往左缩小，一屏看到更多卷 · ⌘+ / ⌘−")
+        .background {
+          // ⌘+ and ⌘− while the library shows, as in Photos.
+          HStack {
+            Button("放大卡片") { zoomSleeves(0.2) }.keyboardShortcut("=", modifiers: .command)
+            Button("放大卡片") { zoomSleeves(0.2) }.keyboardShortcut("+", modifiers: .command)
+            Button("缩小卡片") { zoomSleeves(-0.2) }.keyboardShortcut("-", modifiers: .command)
+          }.opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+        }
         Menu {
           Button("从文件打开工程…") { m.openProject() }
           Button("在 Finder 中显示图库") { NSWorkspace.shared.activateFileViewerSelecting([m.libraryURL]) }
@@ -272,7 +298,7 @@ struct LibraryPage: View {
           }.frame(maxWidth: .infinity).padding(.top, 90)
         }
         // Top-aligned: a stack, taller with its edges, does not push the pages beside it down.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 330), spacing: 26, alignment: .top)], spacing: 32) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250 * sleeveScale, maximum: 330 * sleeveScale), spacing: 26, alignment: .top)], spacing: 32) {
           ForEach(shown) { e in
             let under = stack(of: e)
             RollSleeve(

@@ -643,10 +643,10 @@ enum CanvasTests {
     zoomed.cancelPictureFade()
     for _ in 0..<400 where zoomed.rendering { settle(0.05) }
     try check(afterReset && !dragged && undone, "重置 and ⌘Z fade the new picture in; a fader dragged does not (\(afterReset), \(dragged), \(undone))")
-    // The zoom's figure keeps its own size in the bars under the picture, however much room they
-    // are given: an AppKit view hugs loosely, and stretched, it took the glass bar round it up over
+    // The zoom's figure keeps its own size in the bar over the picture, however much room it is
+    // given: an AppKit view hugs loosely, and stretched, it took the glass bar round it up over
     // half the picture (0.16.0).
-    let bars = NSHostingView(rootView: ContentView(m: zoomed).bottomBars(compact: false).frame(width: 1500, height: 900))
+    let bars = NSHostingView(rootView: ContentView(m: zoomed).canvasBar(.full).frame(width: 1500, height: 900))
     let barWindow = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 1500, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
     barWindow.contentView = bars
     bars.layoutSubtreeIfNeeded()
@@ -659,7 +659,7 @@ enum CanvasTests {
     let own: CGSize = barFigure?.intrinsicContentSize ?? .zero, given: CGSize = barFigure?.frame.size ?? .zero
     let keepsOwn = barFigure != nil && abs(given.width - own.width) < 0.5 && abs(given.height - own.height) < 0.5
     try check(keepsOwn,
-      "the zoom's figure keeps its own size in the bars under the picture: \(barFigure == nil ? "not shown" : "\(given)") for \(own) (single \(zoomed.singleView), original \(zoomed.showsOriginal))")
+      "the zoom's figure keeps its own size in the bar over the picture: \(barFigure == nil ? "not shown" : "\(given)") for \(own) (single \(zoomed.singleView), original \(zoomed.showsOriginal))")
     barWindow.contentView = nil
 
     // The single frame is a layer of its own, which the window server scales on the GPU, where the

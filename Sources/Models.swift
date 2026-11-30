@@ -1229,6 +1229,8 @@ struct DeskProject: Codable {
   /// The roll's previews after the first (its overview, above): one for every holder load added to
   /// it (`FilmFrame.preview`); nil, the first only. Older versions open the first only.
   var previews: [RollPreview]? = nil
+  /// The roll's checks the user said not to tell again (`RollCheckItem.id`); nil, none.
+  var quietChecks: [String]? = nil
 }
 
 /// One of a scanned roll's previews after the first: its file, named as the project names its

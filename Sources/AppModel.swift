@@ -224,6 +224,9 @@ final class AppModel: ObservableObject {
   /// The open roll's name and notes in the library.
   @Published var rollName = ""
   @Published var rollNotes = ""
+  /// The roll's checks the user said not to tell again (`RollCheckItem.id`), kept with the roll:
+  /// shown by a mark by the inspector's title instead, to be opened again.
+  @Published var quietChecks: Set<String> = []
   /// 全卷斜率估计 as switched on this roll; nil, as `estimatesSlopesByDefault` says.
   @Published var rollSlopeEstimate: Bool? = nil
   /// The roll converts with its calibrated preset's slopes, neutral and toe; off, as the film the
@@ -1610,6 +1613,7 @@ final class AppModel: ObservableObject {
     forgetLastShot()
     rollName = ""
     rollNotes = ""
+    quietChecks = []
     rollSource = nil
     singleView = false
     frames = []
@@ -1687,6 +1691,7 @@ final class AppModel: ObservableObject {
       selectedID = nil
       rollName = ""
       rollNotes = ""
+      quietChecks = []
       rollSlopeEstimate = nil
       useCalibration = true
       (chartSlopes, chartColour) = (false, false)
@@ -2570,7 +2575,7 @@ final class AppModel: ObservableObject {
   /// How the frame's white balance is set, in a few words, as the conversion takes them (a picked
   /// grey, a balance set by hand, a calibrated preset's neutral, auto, the roll's), and the colour
   /// laid over it after.
-  func balanceShort(_ f: FilmFrame) -> String {
+  func balanceShort(_ f: FilmFrame, withOffsets: Bool = true) -> String {
     let s = f.adjustments
     // One layer, grey by its film: nothing balanced, nothing laid over it.
     if s.isMonochrome { return "黑白负片 · 中性" }
@@ -2591,6 +2596,7 @@ final class AppModel: ObservableObject {
     } else {
       parts.append("不配平")
     }
+    guard withOffsets else { return parts.joined(separator: " · ") }
     if abs(s.warmth) > 0.005 { parts.append(String(format: "冷暖 %+.2f", s.warmth)) }
     if abs(s.tint) > 0.005 { parts.append(String(format: "绿洋红 %+.2f", s.tint)) }
     if abs(s.shadowWarmthAmount) > 0.005 { parts.append(String(format: "阴影冷暖 %+.2f", s.shadowWarmthAmount)) }
@@ -6413,6 +6419,7 @@ final class AppModel: ObservableObject {
       sessionURL = nil
       rollName = ""
       rollNotes = ""
+      quietChecks = []
       rollSlopeEstimate = nil
       useCalibration = true
       (chartSlopes, chartColour) = (false, false)
@@ -7092,6 +7099,7 @@ final class AppModel: ObservableObject {
     let name = rollName.trimmingCharacters(in: .whitespacesAndNewlines)
     project.rollName = name.isEmpty ? nil : name
     project.notes = rollNotes.isEmpty ? nil : rollNotes
+    project.quietChecks = quietChecks.isEmpty ? nil : quietChecks.sorted()
     project.estimateSlopes = rollSlopeEstimate
     project.useCalibration = useCalibration ? nil : false
     (project.chartSlopes, project.chartColour) = (chartSlopes ? true : nil, chartColour ? true : nil)
@@ -7250,6 +7258,7 @@ final class AppModel: ObservableObject {
     startsAsSlides = nil
     rollName = p.rollName ?? ""
     rollNotes = p.notes ?? ""
+    quietChecks = Set(p.quietChecks ?? [])
     // Saved before it was a switch of its own: single pictures measured together then.
     rollSlopeEstimate = p.estimateSlopes ?? (p.poolPictures == true ? true : nil)
     useCalibration = p.useCalibration ?? true

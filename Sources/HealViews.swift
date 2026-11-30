@@ -22,15 +22,11 @@ struct HealSection: View {
   var body: some View {
     let spots = m.selected?.heals ?? []
     let chosen = m.selectedHeal
+    // The spots done in its title row; the key that takes the brush in hand is in the bar over the
+    // picture (and Q), not here a second time (until 0.26.22).
     PanelSection("修复", key: "heal", open: false, info: Self.info, forced: m.tool == .heal) {
-      if !spots.isEmpty { Text("\(spots.count) 处").readout() }
-      Button {
-        m.useTool(m.tool == .heal ? .select : .heal)
-      } label: {
-        Label(m.tool == .heal ? "完成" : "修复", systemImage: CanvasTool.heal.symbol).lineLimit(1).fixedSize()
-      }
-      .buttonStyle(KeyStyle(latched: m.tool == .heal)).font(.system(size: 11)).disabled(m.selected == nil)
-      .help(m.tool == .heal ? "结束修复 · Q 或 Esc" : "在画面上点一下或涂一笔去掉污点、划痕、杂物 · Q")
+      if !spots.isEmpty { Text("修了 \(spots.count) 处").readout() }
+      else if m.tool == .heal { Text("点画面去掉污点").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1) }
     } content: {
       VStack(alignment: .leading, spacing: 9) {
         Picker("", selection: Binding(get: { m.healBrush.mode }, set: { mode in m.setHealBrush { $0.mode = mode } })) {

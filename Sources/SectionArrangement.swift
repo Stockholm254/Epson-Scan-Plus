@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// The sections of a side column in the order the user put them: dragged by a section's title row
 /// (a line between two sections shows where it will go), or moved up and down from its title's
 /// menu, kept for each column
-/// (② 的胶片与画面, ② 的右栏, ③ 的右栏) and back to the app's own order from the same menu.
+/// (② 的胶片与预设, ② 的右栏, ③ 的右栏) and back to the app's own order from the same menu.
 /// Sections the column does not show at the moment (片基 for a slide, 画面范围 on the light
 /// table) keep their places for when they come back.
 enum SectionColumn: String, CaseIterable {
@@ -12,8 +12,10 @@ enum SectionColumn: String, CaseIterable {
   /// The column's sections in the app's own order, by their keys.
   var defaults: [String] {
     switch self {
-    case .film: return ["film", "calibration", "chart", "base", "frame"]
-    case .demask: return ["dust", "input"]
+    // The roll's in the sidebar, the frame's in the inspector: ②'s base and extent moved there
+    // in 0.26.23; an order saved before puts them where the app's own order has them.
+    case .film: return ["film", "calibration", "chart"]
+    case .demask: return ["base", "frame", "dust", "input"]
     case .grade: return ["balance", "tone", "levels", "colour", "mixer", "grading", "curves", "sharpening"]
     }
   }

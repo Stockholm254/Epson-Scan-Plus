@@ -283,10 +283,8 @@ struct ContentView: View {
     .onChange(of: m.activityStatus) { showStatus() }
     // An export done shows, also one whose words are those the line said last.
     .onChange(of: m.exportsDone) { showStatus() }
-    // ② works with the film in the left panel, ③ exports from it.
-    .onChange(of: m.convertStep) { _, step in
-      if step == .demask, m.page == .convert { withAnimation(Liquid.flow) { convertSidebarShown = true } }
-    }
+    // ② no longer opens the sidebar by itself (until 0.26.22 it did, its base and extent there):
+    // the frame's own are in the inspector, the roll's film a click away from its first row.
     .onChange(of: m.tool) { _, tool in
       // Picking neutral points calibrates the preset, whose section is in module ②'s film tab.
       if tool == .calibrate, m.page == .convert, !convertSidebarShown || m.convertStep != .demask { openCalibration() }
@@ -351,18 +349,8 @@ struct ContentView: View {
         LeakToolbar(lab: m.leak)
       } else {
         // The library, a new project and importing are the library tab's, the first in the switcher.
-        // The frame's colour and tone set from its own picture, on this Mac (`AutoAdjust`). Opening it
-        // on the leak page stays in the 画面 menu (⌥⌘L) and the light table's context menu.
-        // Each step's own keys: ③ the automatic grade, ② the dust it ringed.
-        if panelsAt.page == .convert && panelsAt.step == .grade {
-          Button {
-            m.autoAdjust()
-          } label: {
-            Label("自动调整", systemImage: "wand.and.stars")
-          }
-          .help("自动调整这张：白平衡和色阶回到自动，按画面定曝光和阴影冷暖，对比度、饱和度不动；只在本机计算，不上传，⌘Z 撤销（⇧⌘A）")
-          .disabled(m.selected == nil || m.isWorking)
-        }
+        // ②'s own key: the dust it ringed. ③'s automatic grade is by the inspector's title, next
+        // to the controls it sets (until 0.26.22 it was here, by the window's title).
         if panelsAt.page == .convert && panelsAt.step == .demask {
           // The dust found ringed on the single view, or the picture clear of rings.
           Toggle(isOn: $m.showDust) {
@@ -490,13 +478,71 @@ struct ContentView: View {
   /// The view and tool keys over the light table, on glass.
   var glassToolRow: some View {
     HStack(spacing: 10) {
-      HStack(spacing: 10) { viewControls }.glassBar()
+      HStack(spacing: 10) { viewControls() }.glassBar()
       Spacer(minLength: 8)
-      HStack(spacing: 8) { toolControls }.glassBar()
+      HStack(spacing: 8) { toolControls() }.glassBar()
     }
   }
-  /// The view switch, the loupe and how the table lies.
-  @ViewBuilder var viewControls: some View {
+  /// How much of ② and ③'s bar fits: all with words, the keys as icons, and narrower still (both
+  /// side panels open in a small window) without the frame's place, which the strip shows, and the
+  /// zoom's figure.
+  enum BarFit { case full, icons, narrow }
+  /// ② and ③'s one bar over the picture: how it is looked at (single or sheet, the loupe), which
+  /// frame it is, how it is shown (negative or positive, the zoom) and turned, and the tools.
+  func canvasBar(_ fit: BarFit) -> some View {
+    HStack(spacing: 10) {
+      HStack(spacing: 10) { viewControls(narrow: fit == .narrow) }.glassBar()
+      Spacer(minLength: 8)
+      if fit != .narrow {
+        HStack(spacing: 8) { placeControls(compact: true) }.glassBar()
+        // The pages' control grows out of the count beside it; the bar changes as the view does.
+        if !m.singleView && m.contactPages.count > 1 {
+          pageControl.glassBar().transition(.scale(scale: 0.4, anchor: .leading).combined(with: .opacity))
+        }
+        Spacer(minLength: 8)
+      }
+      HStack(spacing: 8) {
+        conversionDisplayControls(zoom: fit != .narrow)
+        orientationMenu
+      }.buttonStyle(.bordered).controlSize(.small).glassBar()
+      HStack(spacing: 8) { toolControls(iconsOnly: fit != .full) }.glassBar()
+    }.labelStyle(TitledUnless(compact: fit != .full))
+  }
+  /// Turning and mirroring in one key, as the 画面 menu has them: this frame (or every one, synced,
+  /// or those chosen) in the single view, the whole roll on the light table.
+  var orientationMenu: some View {
+    Menu {
+      if m.singleView {
+        Button("逆时针旋转 90°", systemImage: "rotate.left") { m.turn(clockwise: false) }
+        Button("顺时针旋转 90°", systemImage: "rotate.right") { m.turn(clockwise: true) }
+        Toggle(isOn: Binding(get: { m.settings.flipHorizontal == true }, set: { _ in m.toggleMirror() })) {
+          Label("水平镜像", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+        }
+        Divider()
+        Toggle(isOn: $m.syncOrientation) { Label("整卷一起转", systemImage: "link") }
+      } else {
+        Button("全卷逆时针旋转 90°", systemImage: "rotate.left") { m.turnRoll(clockwise: false) }.disabled(m.frames.isEmpty)
+        Button("全卷顺时针旋转 90°", systemImage: "rotate.right") { m.turnRoll(clockwise: true) }.disabled(m.frames.isEmpty)
+        Toggle(isOn: Binding(get: { m.tableMirrored }, set: { _ in m.mirrorRoll() })) {
+          Label("全卷水平镜像", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+        }.disabled(m.frames.isEmpty)
+      }
+    } label: {
+      // Latched while the frame is mirrored or turns with the roll, as its keys were.
+      let marked = m.singleView ? (m.settings.flipHorizontal == true || m.syncOrientation) : m.tableMirrored
+      Image(systemName: m.syncOrientation && m.singleView ? "rotate.right.fill" : "rotate.right")
+        .foregroundStyle(marked ? Color.accentColor : Color.primary)
+    }
+    .menuStyle(.button).menuIndicator(.visible).fixedSize()
+    // Its items with their words, the bar's icons-only labels left outside it.
+    .labelStyle(.titleAndIcon)
+    .help(m.singleView
+      ? "旋转和镜像" + (m.syncOrientation ? "（整卷一起转开着：全部一起）" : m.multiSelected ? "（所选的 \(m.selection.count) 张）" : "") + " · ⌘R 顺时针、⇧⌘R 逆时针，也在「画面」菜单里"
+      : (m.multiSelected ? "所选的 \(m.selection.count) 张" : "全卷") + "旋转和镜像：改变每张在单张视图和导出中的方向")
+    .accessibilityLabel("旋转和镜像")
+  }
+  /// The view switch, the loupe and how the table lies; the switch narrower where the bar is.
+  @ViewBuilder func viewControls(narrow: Bool = false) -> some View {
     Group {
     // With the camera the live view is a third way to look, beside the sheet and the frame.
     if panelsAt.page == .capture && m.captureSource == .camera {
@@ -506,7 +552,7 @@ struct ContentView: View {
       Picker("视图", selection: Binding(get: { m.singleView }, set: { m.showSingle($0) })) {
         Text("单张").tag(true)
         Text("接触表").tag(false)
-      }.pickerStyle(.segmented).frame(width: 150)
+      }.pickerStyle(.segmented).frame(width: narrow ? 116 : 150)
         // A preview being read shows on the light table as it comes.
         .disabled(m.previewShowing)
         .help(m.previewShowing ? "预览扫描中，画面在接触表上逐渐出现；扫完后才能看单张" : "单张 / 接触表（⌘1）")
@@ -534,8 +580,8 @@ struct ContentView: View {
           .help("把竖放的片夹横过来摆在灯箱上，胶片条横向排开，更好地利用宽屏。方向跟随多数画面的旋转，都没有旋转时顺时针转")
       }
   }
-  /// The canvas tools, and fitting the picture.
-  @ViewBuilder var toolControls: some View {
+  /// The canvas tools, and fitting the picture; `iconsOnly` where the bar is narrow.
+  @ViewBuilder func toolControls(iconsOnly: Bool = false) -> some View {
       // Capturing places the frames; ② takes the mask off (the crops and the base), ③ grades (its
       // own crop and straightening, as Lightroom's R, and the neutral grey).
       let converting = panelsAt.page == .convert
@@ -551,7 +597,7 @@ struct ContentView: View {
             // The two crops' keys in their colours on the picture: amber the picture, cyan the de-masking region.
             Image(systemName: t.symbol).frame(width: 16, height: 14)
               .foregroundStyle(t.keyTint ?? Color.primary)
-            if let label = ownCrop ? "裁切" : t.label { Text(label).font(.system(size: 11)) }
+            if !iconsOnly, let label = ownCrop ? "裁切" : t.label { Text(label).font(.system(size: 11)) }
           }
         }.buttonStyle(KeyStyle(latched: latched)).controlSize(.small)
           .disabled(ownCrop && m.selected == nil)
@@ -567,7 +613,7 @@ struct ContentView: View {
         } label: {
           HStack(spacing: 4) {
             Image(systemName: "wand.and.rays").frame(width: 16, height: 14)
-            Text(m.selected?.adjustments.leakFix == nil ? "去漏光" : "改去漏光").font(.system(size: 11))
+            if !iconsOnly { Text(m.selected?.adjustments.leakFix == nil ? "去漏光" : "改去漏光").font(.system(size: 11)) }
           }
         }.buttonStyle(.bordered).controlSize(.small).disabled(m.selected == nil || m.isWorking)
           .help("去漏光（可选 · ⌥⌘L）：在 ② 的结果上修这一张的漏光，修好后「用到 ③ 调色」，在修好的照片上接着调色")
@@ -594,8 +640,8 @@ struct ContentView: View {
         .disabled(m.contactPage >= pages - 1).accessibilityLabel("下一页")
     }.buttonStyle(.borderless).help("接触表排满后翻到下一页；也可以在灯箱上左右滑动，或按 ← →")
   }
-  /// The bars under the picture: where you are on the left, how it is shown and how it is turned
-  /// on the right, each its own group. Narrow, the source's size is left out.
+  /// ①'s bars under the picture: where you are on the left, how the raw picture is shown on the
+  /// right, each its own group (turning it is ②'s). Narrow, the source's size is left out.
   func bottomBars(compact: Bool) -> some View {
     HStack(spacing: 10) {
       HStack(spacing: 8) { placeControls(compact: compact) }.glassBar()
@@ -605,8 +651,6 @@ struct ContentView: View {
       }
       Spacer(minLength: 8)
       HStack(spacing: 8) { displayControls }.glassBar()
-      // Module ① shows the raw picture, with nothing to adjust: turning it is ②'s.
-      if panelsAt.page != .capture { HStack(spacing: 8) { orientationControls }.glassBar() }
     }
   }
   /// Which frame is shown, with the keys to the ones beside it; or how many there are.
@@ -623,7 +667,7 @@ struct ContentView: View {
       } label: {
         Image(systemName: "chevron.right")
       }.buttonStyle(.borderless).disabled(!m.canNavigate(1)).help("下一张 · →").accessibilityLabel("下一张")
-      if let f = m.selected { PhotoInfoButton(frame: f) }
+      if let f = m.selected { PhotoInfoButton(frame: f, size: m.sourceSummary) }
     } else {
       Text("\(m.frames.count) 个画面").font(.system(size: 12, weight: .medium, design: .monospaced))
       // The strip's positives as they are converted, after the library's small copies.
@@ -673,69 +717,21 @@ struct ContentView: View {
         }
       }
     } else {
-      conversionDisplayControls
+      conversionDisplayControls()
     }
   }
   static let originalInfo = "① 采集显示原片：raw 文件里的读数，按线性响应显示（光多一倍，读数就大一倍，再编码到屏幕），不反相、不去色罩、不去串色，也不加曲线。默认「日光」：按日光白平衡显示（A7R IV 红 ×2.61、蓝 ×1.60），和相机的取景、C1 打开时一样，这正是检查窄带灯配比用的：片基是中性灰、片基偏色旁边的色块左右两半一样，灯就配对了。「原样」是传感器读到的，没有白平衡，绿通道比红、蓝灵敏，所以偏绿。两样都只为显示，存下的数据、曝光和片基的读数都不变。扫描仪的扫描本来就按灯配平，不受影响。这里先不提供调整；去色罩和调整在 ②。\n\n曝光指示看的是胶片最亮的地方：负片是最薄的片基和暗部，反转片是最亮处。有通道到顶的胶片超过 0.5% 算过曝，最亮处不到满量程的 25%（还差两档以上）算欠曝。三个通道都到顶的裸光（灯箱、空片框）不算在内；没到顶的裸光会被当成胶片，翻拍时把画面裁到胶片上判断更准。"
-  /// Module ②'s: the negative or the positive, and the single frame's zoom.
-  @ViewBuilder var conversionDisplayControls: some View {
+  /// Module ②'s: the negative or the positive, and the single frame's zoom (left out where the
+  /// bar is narrowest).
+  @ViewBuilder func conversionDisplayControls(zoom: Bool = true) -> some View {
     Picker("显示", selection: $m.showNegative) {
       Text("负片").tag(true)
       Text("正片").tag(false)
     }.pickerStyle(.segmented).labelsHidden().frame(width: 100)
       .help("负片：扫描或翻拍的原样。正片：每张按各自的调色显示，接触表上片边与片夹按本卷片基反相")
       .onChange(of: m.showNegative) { m.refresh() }
-    if m.singleView {
+    if m.singleView && zoom {
       ZoomReadoutLabel(readout: m.zoomReadout)
-    }
-  }
-  /// Turning and mirroring: this frame (or every one, synced) in the single view, the whole roll on
-  /// the light table.
-  @ViewBuilder var orientationControls: some View {
-    if m.singleView {
-      Button {
-        m.turn(clockwise: false)
-      } label: {
-        Image(systemName: "rotate.left")
-      }.help(m.syncOrientation ? "全部逆时针旋转 90° · ⇧⌘R" : m.multiSelected ? "所选的 \(m.selection.count) 张逆时针旋转 90° · ⇧⌘R" : "逆时针旋转 90° · ⇧⌘R")
-      Button {
-        m.turn(clockwise: true)
-      } label: {
-        Image(systemName: "rotate.right")
-      }.help(m.syncOrientation ? "全部顺时针旋转 90° · ⌘R" : m.multiSelected ? "所选的 \(m.selection.count) 张顺时针旋转 90° · ⌘R" : "顺时针旋转 90° · ⌘R")
-      Button {
-        m.toggleMirror()
-      } label: {
-        Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-      }.buttonStyle(KeyStyle(latched: m.settings.flipHorizontal == true)).help(
-        m.syncOrientation ? "全部水平镜像：修正整卷胶片正反面方向" : m.multiSelected ? "所选的 \(m.selection.count) 张水平镜像" : "水平镜像：修正胶片正反面方向")
-      Button {
-        m.syncOrientation.toggle()
-      } label: {
-        HStack(spacing: 3) {
-          Image(systemName: "link")
-          Text("整卷一起转")
-        }.font(.system(size: 12))
-      }.buttonStyle(KeyStyle(latched: m.syncOrientation))
-        .help("开启后，旋转和水平镜像同步应用到本卷全部照片")
-    } else {
-      Button {
-        m.turnRoll(clockwise: false)
-      } label: {
-        Image(systemName: "rotate.left")
-      }.help(m.multiSelected ? "所选的 \(m.selection.count) 张逆时针旋转 90°" : "全卷逆时针旋转 90°：改变每张在单张视图和导出中的方向；转过 90° 的画面在横排的灯箱上也正立；⌘ 或 ⇧ 点选几张时只转所选的").disabled(m.frames.isEmpty)
-      Button {
-        m.turnRoll(clockwise: true)
-      } label: {
-        Image(systemName: "rotate.right")
-      }.help(m.multiSelected ? "所选的 \(m.selection.count) 张顺时针旋转 90°" : "全卷顺时针旋转 90°：改变每张在单张视图和导出中的方向；转过 90° 的画面在横排的灯箱上也正立；⌘ 或 ⇧ 点选几张时只转所选的").disabled(m.frames.isEmpty)
-      Button {
-        m.mirrorRoll()
-      } label: {
-        Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-      }.buttonStyle(KeyStyle(latched: m.tableMirrored)).help(
-        m.multiSelected ? (m.tableMirrored ? "取消所选的 \(m.selection.count) 张水平镜像" : "所选的 \(m.selection.count) 张水平镜像")
-          : m.rollMirrored ? "取消全卷水平镜像" : "全卷水平镜像：修正胶片正反面放反").disabled(m.frames.isEmpty)
     }
   }
   /// What floats over the picture: the render in progress, the frame's resolution, the tool's hint.
@@ -772,20 +768,23 @@ struct ContentView: View {
       // base's numbers on hover.
       // Not over ①'s raw picture, which nothing converts.
       if m.singleView, panelsAt.page != .capture, let f = m.selected, f.adjustments.inputIsNegative {
+        // Where they come from only: the colour laid over the balance is the inspector's sliders,
+        // and the region's share, on hover (until 0.26.22 written out, a line over the picture).
+        let region = f.adjustments.analysisRegion ?? m.toneAnalysis?.followed
         HStack(spacing: 12) {
           HStack(spacing: 5) { Text("片基").foregroundStyle(.secondary); Text(m.baseShort(f)) }
-          HStack(spacing: 5) { Text("白平衡").foregroundStyle(.secondary); Text(m.balanceShort(f)) }
-          if let region = f.adjustments.analysisRegion ?? m.toneAnalysis?.followed {
-            HStack(spacing: 5) {
-              Image(systemName: CanvasTool.region.symbol)
-                .foregroundStyle(CanvasTool.region.keyTint ?? .primary)
-              Text(String(format: f.adjustments.analysisRegion == nil ? "去色罩区域 %.0f%%（避开片边）" : "去色罩区域 %.0f%%", region.width * region.height * 100))
-            }
+          HStack(spacing: 5) { Text("白平衡").foregroundStyle(.secondary); Text(m.balanceShort(f, withOffsets: false)) }
+          if region != nil {
+            Image(systemName: CanvasTool.region.symbol)
+              .foregroundStyle(CanvasTool.region.keyTint ?? .primary)
           }
         }.font(.system(size: 11)).lineLimit(1)
           .padding(.horizontal, 9).padding(.vertical, 5)
           .floatingPlate(RoundedRectangle(cornerRadius: 5), text: Color(white: 0.92), opacity: 0.65)
-          .help(m.baseSource(f) + (m.baseNotes(f).isEmpty ? "" : "\n" + m.baseNotes(f)) + (m.toneAnalysis.map { a in
+          .help("片基：" + m.baseSource(f) + (m.baseNotes(f).isEmpty ? "" : "\n" + m.baseNotes(f))
+            + "\n白平衡：" + m.balanceShort(f)
+            + (region.map { r in String(format: f.adjustments.analysisRegion == nil ? "\n去色罩区域 %.0f%%（自动，避开片边）" : "\n去色罩区域 %.0f%%", r.width * r.height * 100) } ?? "")
+            + (m.toneAnalysis.map { a in
             "\n片基 " + zip(["R", "G", "B"], a.base.values).map { String(format: "%@ %.3f", $0, $1) }.joined(separator: " · ")
           } ?? "") + "\n白平衡按这个顺序定：取样中性灰 → 标定预设的中性 → 自动；冷暖、绿洋红、阴影冷暖和阴影色调在它之后")
           .accessibilityElement(children: .combine).accessibilityLabel("片基和白平衡")
@@ -839,31 +838,53 @@ struct ContentView: View {
   static let barInset = LightTable.glassInset + 6
   var sheetWorkspace: some View {
     let inset = Self.barInset, bar = inset + 44
+    // ② and ③: one bar over the picture, what is shown and where, how it is shown and turned, the
+    // tools (until 0.26.22 a second bar under it, the picture some 50 points shorter). ① keeps its
+    // bar under the picture, for the raw picture's readings.
+    let underBar = panelsAt.page == .capture
     // Cropping, or framing the de-masking region, on the single frame: room kept under the picture
     // for the tool's hint, so it lies below the box's lower handles rather than over them.
     let hintRoom: CGFloat = m.singleView && (m.tool == .crop || m.tool == .region) && m.toolHint != nil ? inset + 10 : 0
     return ZStack {
-      ScanCanvas(model: m, reserved: NSEdgeInsets(top: bar, left: 0, bottom: bar + hintRoom, right: 0))
+      ScanCanvas(model: m, reserved: NSEdgeInsets(top: bar, left: 0, bottom: (underBar ? bar : inset + 6) + hintRoom, right: 0))
         .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
       VStack(spacing: 0) {
-        WidthFit {
-          glassToolRow
-        } compact: {
-          glassToolRow.labelStyle(.iconOnly)
+        Group {
+          if underBar {
+            WidthFit {
+              glassToolRow
+            } compact: {
+              glassToolRow.labelStyle(.iconOnly)
+            }
+          } else {
+            WidthFit {
+              canvasBar(.full)
+            } compact: {
+              WidthFit {
+                canvasBar(.icons)
+              } compact: {
+                canvasBar(.narrow)
+              }
+            }
+          }
         }.lineLimit(1).padding(.horizontal, inset).padding(.top, inset)
           .modifier(LitTableScheme(lit: !m.singleView))
+          .animation(Liquid.flow, value: m.singleView)
+          .animation(Liquid.flow, value: m.contactPages.count)
         ZStack(alignment: .topTrailing) {
           Color.clear
           canvasOverlays
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        WidthFit {
-          bottomBars(compact: false)
-        } compact: {
-          bottomBars(compact: true)
-        }.lineLimit(1).buttonStyle(.bordered).controlSize(.small).padding(.horizontal, inset).padding(.bottom, inset)
-          .modifier(LitTableScheme(lit: !m.singleView))
-          .animation(Liquid.flow, value: m.singleView)
-          .animation(Liquid.flow, value: m.contactPages.count)
+        if underBar {
+          WidthFit {
+            bottomBars(compact: false)
+          } compact: {
+            bottomBars(compact: true)
+          }.lineLimit(1).buttonStyle(.bordered).controlSize(.small).padding(.horizontal, inset).padding(.bottom, inset)
+            .modifier(LitTableScheme(lit: !m.singleView))
+            .animation(Liquid.flow, value: m.singleView)
+            .animation(Liquid.flow, value: m.contactPages.count)
+        }
       }
     }
   }
@@ -882,41 +903,77 @@ struct ContentView: View {
     guard let content = window.contentView else { return [] }
     return splits(content).flatMap { $0.arrangedSubviews }.filter { !holdsCanvas($0) && !($0 is NSSplitView) && !$0.subviews.contains { $0 is NSSplitView } }
   }
-  /// Module ②'s sidebar's first tab: the film and where its slopes come from, the film base and
-  /// the frame's extent, which are set once for a roll or a frame, before the picture is worked on.
-  /// The crop's section in ②'s sidebar, scrolled to as the crop or the region is taken up.
+  /// Module ②'s sidebar: the roll's film and where its slopes come from, set once for a roll. The
+  /// frame's own, its base and its extent, are in the inspector as ③'s grading is (until 0.26.22
+  /// they were here, ②'s controls on the left and ③'s on the right, ②'s inspector holding little
+  /// but the dust).
+  /// The crop's section in ②'s inspector, scrolled to as the crop or the region is taken up.
   static let cropSectionID = "section.composition"
   var filmTab: some View {
     // In the order the user put them (dragged by their grips), else the film, calibrating its
-    // preset, its base, the frame's extent. A slide has no channel slopes and no mask to divide
-    // by; the frame's extent is the single frame's.
+    // preset, the chart. A slide has no channel slopes to calibrate.
     let slide = m.settings.isSlide
     let shown = ["film"] + (slide ? [] : ["calibration"]) + (slide || m.chartFilm == nil || m.rollKind == .monochrome ? [] : ["chart"])
-      + (slide ? [] : ["base"]) + (m.singleView ? ["frame"] : [])
     return VStack(alignment: .leading, spacing: 16) {
       ArrangedColumn(.film, shown: shown) { key in
         switch key {
         case "film": filmSection
         case "calibration": calibrationSection
         case "chart": chartSection
-        case "base": baseSection.disabled(frameControlsOff)
-        case "frame": cropSection(demasking: true).disabled(frameControlsOff).id(Self.cropSectionID)
         default: EmptyView()
         }
       }
     }
   }
-  /// Module ②'s inspector, in the order the picture is worked on: white balance, tone, levels and
-  /// colour; then what is reached for less (dust, curves, sharpening, input) folded away. The film,
-  /// its base and the frame's extent are in the sidebar's first tab. Every section folds, and opens
-  /// as it was left.
+  /// ②'s inspector's first row while the sidebar is put away: the roll's film and its preset, a
+  /// click from the sidebar that holds them.
+  var filmSummaryRow: some View {
+    Button {
+      withAnimation(Liquid.flow) { convertSidebarShown = true }
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: "film").font(.system(size: 13)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 1) {
+          let film = FilmCalibration.film(m.filmName)
+          Text(film.isEmpty ? "胶片" : film).font(.system(size: 12, weight: .medium)).lineLimit(1)
+          // Where the preset comes from (a data sheet, or calibrated here, when and with what): its
+          // name mostly says the film again.
+          Text(m.settings.isSlide ? "反转片 · 不用预设" : PresetTable.tag(m.profile)).font(.system(size: 10.5))
+            .foregroundStyle(m.profile.offsets != nil && !m.settings.isSlide ? Hardware.amberText : Color.secondary).lineLimit(1)
+        }
+        Spacer(minLength: 4)
+        Image(systemName: "sidebar.left").font(.system(size: 12)).foregroundStyle(.secondary)
+      }.contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help("这一卷的胶片、预设、去串色和平场在左栏「② 胶片与预设」：点一下打开它（也可以用顶栏左边的侧栏键）")
+    .accessibilityLabel("打开胶片与预设")
+  }
+  /// The inspector of ② and ③, the frame's own controls for the step, in the order the picture is
+  /// worked on. ②: the film base, the frame's extent, the dust, how an import is read, the roll's
+  /// film and preset being in the sidebar. ③: the crop, the repair, then white balance, tone,
+  /// levels and colour, what is reached for less folded away. Every section folds, and opens as it
+  /// was left; the histogram stays at the top however far the panel is scrolled, as Lightroom's.
   var adjustPanel: some View {
     let grading = rightAt.step == .grade
-    return ScrollView {
+    return ScrollViewReader { proxy in
+     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        HStack {
+        HStack(spacing: 6) {
           sectionTitle(grading ? "调色" : "去色罩", symbol: grading ? "slider.horizontal.3" : "circle.lefthalf.filled")
+          RollCheckBadge(m: m)
           Spacer()
+          // The frame's colour and tone set from its own picture, on this Mac (`AutoAdjust`): next
+          // to the controls it sets, as Lightroom's 自动 is in its Basic panel.
+          if grading {
+            Button {
+              m.autoAdjust()
+            } label: {
+              Label("自动", systemImage: "wand.and.stars")
+            }.font(.system(size: 11))
+              .help("自动调整这张：白平衡和色阶回到自动，按画面定曝光和阴影冷暖，对比度、饱和度不动；只在本机计算，不上传，⌘Z 撤销（⇧⌘A，也在「画面」菜单里）")
+              .disabled(m.selected == nil || m.isWorking || frameControlsOff)
+          }
           // This step's settings only: ③'s 重置 leaves the base and the repair, ②'s the grading.
           let what = AppModel.scopeName(rightAt.scope)
           Button(m.multiSelected ? "重置所选的\(what)" : "重置\(what)") { m.resetAdjustments(rightAt.scope) }.font(.system(size: 11))
@@ -924,6 +981,8 @@ struct ContentView: View {
               + (grading ? "；② 去色罩的设置和去漏光的修复不动" : "；③ 的调色不动，方向、画面范围和去漏光的修复保留"))
             .disabled(frameControlsOff)
         }
+        // ②: the roll's film and preset, a click from the sidebar that holds them, while it is away.
+        if !grading && !convertSidebarShown { filmSummaryRow }
         // What the app guessed for the roll that looks wrong, with where to set it right.
         RollCheckRow(m: m)
         // ③'s own row under the title: its looks kept by name and the frame's snapshots.
@@ -958,27 +1017,70 @@ struct ContentView: View {
               }
             }
           } else {
-            // ② 去色罩: the film, its base and the frame's extent are in the left panel; here what
-            // is cleaned off the negative and how it is read, in the user's order; the steps after.
-            ArrangedColumn(.demask, shown: SectionColumn.demask.defaults) { key in
+            // ② 去色罩: the frame's base, its extent (single view), what is cleaned off the
+            // negative and how an import is read, in the user's order. A slide has no mask to
+            // divide by. The steps after are pinned at the foot.
+            let shown = (m.settings.isSlide ? [] : ["base"]) + (m.singleView ? ["frame"] : []) + ["dust"] + (readsAnImport ? ["input"] : [])
+            ArrangedColumn(.demask, shown: shown) { key in
               switch key {
+              case "base": baseSection
+              case "frame": cropSection(demasking: true).id(Self.cropSectionID)
               case "dust": DustSection(m: m)
-              case "input": if readsAnImport { inputSection }
+              case "input": inputSection
               default: EmptyView()
               }
             }
-            Divider()
-            nextSteps
           }
         }.disabled(frameControlsOff)
       }.padding(18)
         .buttonStyle(.bordered).controlSize(.small)
+     }
+     // Into the crop (R) or the de-masking region in ②, their section brought into view as it
+     // opens, its ratio and straightening in sight.
+     .onChange(of: m.composing || m.tool == .region) { _, on in
+       guard on, m.page == .convert, m.convertStep == .demask else { return }
+       DispatchQueue.main.async { withAnimation(Liquid.flow) { proxy.scrollTo(Self.cropSectionID, anchor: .top) } }
+     }
+    }
+    // The frame's histogram, as the screen shows it, over the sections: in sight while the white
+    // balance at the top or the curves at the foot are worked. Room kept for it while it is worked
+    // out, or while ② shows the negative, so the sections do not jump.
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if m.singleView && m.selected != nil {
+        VStack(spacing: 0) {
+          Group {
+            if let range = m.toneRange { ToneRangeView(range: range) } else { ToneRangeView.blank }
+          }.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 10)
+          Divider()
+        }.background(.bar)
+      }
     }
     // Pinned under the sections, as Lightroom's Sync is: at hand however far the panel is scrolled,
-    // rather than past the last folded section.
+    // rather than past the last folded section. ② has its way on above it: to ③, or 去漏光 first.
     .safeAreaInset(edge: .bottom, spacing: 0) {
       VStack(spacing: 0) {
         Divider()
+        if !grading {
+          HStack(spacing: 6) {
+            Button {
+              m.station = .grade
+            } label: {
+              Label("③ 调色", systemImage: "arrow.right").frame(maxWidth: .infinity)
+            }.buttonStyle(KeyStyle(prominent: true)).controlSize(.regular)
+              .help("负片变成干净的正片以后，到 ③ 调色（⌥⌘3）：白平衡、影调、色阶、色彩、曲线、锐化和导出")
+            let repaired = m.selected?.adjustments.leakFix != nil, kept = m.selected.flatMap { m.leakJobs[$0.id] } != nil
+            Button {
+              if let id = m.selectedID { m.openInLeak(id) }
+            } label: {
+              Image(systemName: "wand.and.rays").frame(height: 16)
+            }.buttonStyle(.bordered).controlSize(.regular)
+              .help((repaired ? "在去漏光里改修复" : kept ? "在去漏光里接着修" : "先去漏光（可选）")
+                + "（⌥⌘L）：有漏光的照片在 ② 的结果上修，修好以后「用到 ③ 调色」接着调色")
+              .accessibilityLabel(repaired ? "在去漏光里改修复" : kept ? "在去漏光里接着修" : "先去漏光")
+              .disabled(m.selected == nil || m.isWorking)
+          }
+          .padding(.horizontal, 18).padding(.top, 10)
+        }
         HStack(spacing: 6) {
           Button {
             m.syncSettings()
@@ -996,7 +1098,7 @@ struct ContentView: View {
             .accessibilityLabel("选择性同步")
             .disabled(frameControlsOff || m.frames.count < 2)
         }
-        .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, m.multiSelected ? 4 : 10)
+        .padding(.horizontal, 18).padding(.top, grading ? 10 : 6).padding(.bottom, m.multiSelected ? 4 : 10)
         // Lightroom's 自动同步: while on, every edit of this one goes to the others chosen as well.
         if m.multiSelected {
           Toggle(isOn: $m.autoSync) {
@@ -1440,35 +1542,23 @@ struct ContentView: View {
   func cropSection(demasking: Bool) -> some View {
     let composing = m.composing
     return PanelSection("裁切与拉直", key: "composition", open: false,
-      info: "像 Lightroom 修改照片里的裁切（R）：② 和 ③ 是同一个裁切。按这里或画面上方工具条里的「裁切」，或按 R（C 也可以），画面在它自己的范围里转着显示，琥珀色的框保持正的。拖四角和边改大小，框里拖动移动，框外拖动旋转画面，框始终留在画面上，转出的空角不会进来；按住 ⇧ 拖角保持现在的比例，⌥ 拖一条线按它拉直，X 横竖互换，O 换叠加线（三分、网格、黄金分割、对角线），方向键移动一点，回车或再按 R 完成；Esc 取消这一次的裁切和旋转，回到按「裁切」之前（⌘Z 再拿回来）。\n\n裁切只管构图，颜色不变：片基、白平衡、色阶按整张画面读（去掉四边 5%，画面里带着片边时只看片边以内）；要避开漏光、片夹或一大片天空，在 ② 用青色的「去色罩区域」框选。\n\n翻拍的照片可以「自动裁切」：找出片框的四条边（片边或片间的片基转入画面的地方），裁到画面以内一点，并按边拉直；「本张」只裁这一张，「整卷」整卷一起裁。同一卷翻拍时放大倍率不变，每张的画面大小差不多：哪张的一条边找错了，就按其他张的画面大小改正。\n\n0.26.20 以前在 ② 的「画面范围」里裁过的画面，颜色仍按那时的范围读，裁切也只能在那个范围里；按「还原范围」放开到整张，裁切不变，之后可以裁到原来的范围以外，颜色改按整张读，可能变一点。\n\n拉直最多 ±45°，裁切时按 [ ] 每次 0.1°，加 ⇧ 每次 1°。「还原」回到整幅画面、不拉直。",
+      info: "像 Lightroom 修改照片里的裁切（R）：② 和 ③ 是同一个裁切。按画面上方工具条里琥珀色的「裁切」，或按 R（C 也可以），画面在它自己的范围里转着显示，琥珀色的框保持正的。拖四角和边改大小，框里拖动移动，框外拖动旋转画面，框始终留在画面上，转出的空角不会进来；按住 ⇧ 拖角保持现在的比例，⌥ 拖一条线按它拉直，X 横竖互换，O 换叠加线（三分、网格、黄金分割、对角线），方向键移动一点，回车或再按 R 完成；Esc 取消这一次的裁切和旋转，回到按「裁切」之前（⌘Z 再拿回来）。\n\n裁切只管构图，颜色不变：片基、白平衡、色阶按整张画面读（去掉四边 5%，画面里带着片边时只看片边以内）；要避开漏光、片夹或一大片天空，在 ② 用青色的「去色罩区域」框选。\n\n翻拍的照片可以「自动裁切」：找出片框的四条边（片边或片间的片基转入画面的地方），裁到画面以内一点，并按边拉直；「本张」只裁这一张，「整卷」整卷一起裁。同一卷翻拍时放大倍率不变，每张的画面大小差不多：哪张的一条边找错了，就按其他张的画面大小改正。\n\n0.26.20 以前在 ② 的「画面范围」里裁过的画面，颜色仍按那时的范围读，裁切也只能在那个范围里；按「还原范围」放开到整张，裁切不变，之后可以裁到原来的范围以外，颜色改按整张读，可能变一点。\n\n拉直最多 ±45°，裁切时按 [ ] 每次 0.1°，加 ⇧ 每次 1°。「还原」回到整幅画面、不拉直。",
       forced: composing || (demasking && m.tool == .region)
     ) {
-      // Folded, what was done shows in its title row: the first to give way where it is narrow, so
-      // the section's name stays whole (with a ⟲ beside it too, the name was cut to 「裁切…」).
-      if !composing, let summary = compositionSummary {
-        // Cropped, 「已裁」 (the angle too in its tooltip): beside the section's name and its key there
-        // is room for some two characters at the inspector's usual width; 「已裁切 +6.0°」 pushed the
-        // name to 「裁切与…」, and 「已裁切」 itself was cut to 「已…」.
-        // Whole, else a dot in the crop key's amber: cut, it came down to a lone 「…」 (both columns
-        // are some 240 pt wide, which leaves the row about 14 pt beside the name, the key and ⓘ).
+      // What was done shows in its title row, where the crop key was until 0.26.22 (the bar over
+      // the picture has it, as Lightroom's tool strip does): whole, 「已裁切 +6.0°」, else shorter,
+      // else a dot in the crop key's amber, so the section's name stays whole.
+      if let summary = compositionSummary {
         ViewThatFits(in: .horizontal) {
+          Text(summary.full).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
           Text(summary.short).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
           Circle().fill(CanvasTool.crop.keyTint ?? Color.secondary).frame(width: 6, height: 6).padding(.horizontal, 2)
           Color.clear.frame(width: 0, height: 0)
         }
-        .layoutPriority(-1).help("这张" + summary.full + "；「还原」回到整幅画面、不拉直")
+        .layoutPriority(-1).help("这张" + summary.full + "；「还原」回到整幅画面、不拉直。裁切用画面上方工具条里的「裁切」或 R")
+      } else if composing {
+        Text("裁切中 · 回车完成").font(.system(size: 11)).foregroundStyle(CanvasTool.crop.keyTint ?? .secondary).lineLimit(1).layoutPriority(-1)
       }
-      Button {
-        m.useTool(m.tool == .crop ? .select : .crop)
-      } label: {
-        Label {
-          Text(composing ? "完成" : "裁切")
-        } icon: {
-          Image(systemName: CanvasTool.crop.symbol).foregroundStyle(CanvasTool.crop.keyTint ?? .primary)
-        }.lineLimit(1).fixedSize()
-      }
-      .buttonStyle(KeyStyle(latched: composing)).font(.system(size: 11)).disabled(m.selected == nil)
-      .help(composing ? "完成裁切 · R 或回车" : "裁切和旋转画面，颜色不变 · R")
     } content: {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
@@ -1653,15 +1743,8 @@ struct ContentView: View {
   var toneSection: some View {
     PanelSection("影调", key: "tone", info: "曝光像放大时的印放曝光一样调整密度，在裁切前生效；−EV 可以找回高光。\n\n高光、阴影和 Lightroom 的这两个滑杆一样，都在剪切之前起作用：往回拉时，白点以上、黑以下的东西能拉回来。每个都给三个通道加减同样多（相当于那一处的曝光），颜色不变，明暗顺序也不会颠倒。\n\n高光、阴影看的是每处周围有多亮：大块的亮处（云、白墙、路牌）或暗处整块变暗、变亮，里面的纹理按原来的反差留着；明显的边上不出光晕。高光往左压暗亮处、找回层次，0.45 以下不动；阴影往右提亮暗处，黑本身不动。\n\n白色、黑色管两端，按每个像素自己最亮、最暗的通道：白色往左把最亮的一端整体拉下来（超出白的拉回来），往右推更多到白；黑色往左压深最暗的一端，往右提起来。\n\n以前的「压高光」已经并进白色：旧工程里压高光 p 读成白色 −p。\n\n白色、黑色和「自动白色、黑色」0.24 起并进了「色阶」：它的白三角往右拖过 255 就是以前白色往负，自动的默认算法就是以前的自动白色、黑色。", reset: resetKey(.tone)) {
       VStack(alignment: .leading, spacing: 10) {
-        // In the single view, the frame's tones against what an ordinary screen shows of them.
-        if let range = m.toneRange {
-          HStack {
-            Text("直方图").font(.system(size: 11)).foregroundStyle(.secondary)
-            Spacer()
-            InfoButton(text: "屏幕上最终显示的这张：横轴从纯黑（0）到纯白（255），三条颜色是红、绿、蓝。所有调整都算在内（曝光、对比度、高光、阴影、白色、黑色、柔和的两端、中间调、曲线），拖哪个滑杆它都跟着变。左右两头有白条时，表示有像素切成了纯黑或纯白。\n\n下面几行说的是底片里比屏幕更多的东西：「白点以上」是有多少落在色阶的白点以上（屏幕上靠柔和的肩部收进来，或者切成白），「最亮的 0.1%」在白点以上几档；想把它们拉回来，用「白色」「高光」往左或「曝光」往负。「纯白」「纯黑」按屏幕上这张实际的像素数，有一个通道到顶或到底就算。\n\n纵向按平方根画，少量的高光也看得见。按整张的每个像素计数，只算裁切以内。")
-          }
-          ToneRangeView(range: range)
-        }
+        // The frame's histogram is at the inspector's top (`adjustPanel`), in sight whatever is
+        // scrolled to.
         slider("曝光 · EV", key: \.exposure, range: -2...2, format: "%+.2f")
         slider("对比度", key: \.contrast, range: 0.5...1.6)
         slider("高光", key: \.highlightsAmount, range: -1...1, format: "%+.2f")
@@ -1941,7 +2024,7 @@ struct ContentView: View {
           }.disabled(m.selected == nil || m.isWorking)
             .help("从这一卷删除当前这张，⌘Z 可以撤销；原文件留在这一卷的文件夹里。也可以在胶片条上右键某一张删除")
         }
-      }.font(.system(size: 11)).controlSize(.mini).buttonStyle(.bordered)
+      }.font(.system(size: 11)).controlSize(.small).buttonStyle(.bordered)
         .padding(.horizontal, 18).padding(.top, 7).padding(.bottom, 2)
   }
   /// Lightroom's marks from the film strip's menu: on the frames chosen together (`nil`), or on
@@ -1973,6 +2056,12 @@ struct ContentView: View {
     }.disabled(m.isWorking)
   }
   /// The roll's frames on the film, each `cell` points tall (`StripSize`).
+  /// Whether the roll's frames come from more than one source (翻拍, 导入, a scan's format), so the
+  /// strip's edge print names each.
+  var stripMixesSources: Bool {
+    guard let first = m.frames.first?.format else { return false }
+    return m.frames.contains { $0.format != first }
+  }
   func stripScroller(_ cell: CGFloat) -> some View {
       ScrollViewReader { proxy in
         ScrollView(.horizontal) {
@@ -2120,11 +2209,13 @@ struct ContentView: View {
                     }
                   }
                 }
-                // Edge print, as exposed along the film beside each frame.
+                // Edge print, as exposed along the film beside each frame: its number, and its
+                // format where it says one (135, 6x6). 翻拍 or 导入 on every frame of the roll said
+                // nothing the window's title does not (until 0.26.22); where a roll mixes them, it shows.
                 HStack {
                   Text("▸ \(f.name)")
                   Spacer()
-                  Text(f.format)
+                  if !(f.format == "翻拍" || f.format == "导入") || stripMixesSources { Text(f.format) }
                 }.font(.system(size: StripSize.edgePrint(cell), weight: .semibold, design: .monospaced))
                   .foregroundStyle(Hardware.edgePrint.opacity(0.85)).frame(width: StripSize.width(cell))
               }.id(f.id)
@@ -2336,4 +2427,13 @@ struct LitTableScheme: ViewModifier {
   let lit: Bool
   @Environment(\.colorScheme) private var scheme
   func body(content: Content) -> some View { content.environment(\.colorScheme, lit ? .light : scheme) }
+}
+
+/// A bar's labels with their words, or only their icons where the bar is narrow (`WidthFit`'s
+/// compact form), as `.iconOnly` is.
+struct TitledUnless: LabelStyle {
+  let compact: Bool
+  @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+    if compact { configuration.icon } else { Label(configuration) }
+  }
 }

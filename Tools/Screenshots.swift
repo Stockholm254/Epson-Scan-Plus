@@ -231,7 +231,7 @@ struct ShotFailure: Error { let message: String }
     try save(Picture.numbered(whole, window: window, columns: columns), "main-annotated.jpg", width: 2000)
     let outputPanel = whole
 
-    // The left panels side by side: ① V850, ② 胶片与画面 with 预设标定 unfolded, ③ 输出.
+    // The left panels side by side: ① V850, ② 胶片与预设 with 预设标定 unfolded, ③ 输出.
     model.convertStep = .demask
     settle(1.5)
     let filmPanel = try Picture.capture(window, work: work)

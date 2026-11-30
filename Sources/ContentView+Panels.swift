@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The left panel. In module ① the source and its settings, the scanner's (with storage) or the
-/// camera's; in ② the film with its preset, calibrating it, its base and the frame's extent; in ③
-/// the export settings. ⌘, comes back to ①'s.
+/// The left panel: the roll's, set once for it. In module ① the source and its settings, the
+/// scanner's (with storage) or the camera's; in ② the film with its preset and calibrating it; in
+/// ③ the export settings. The frame's own are in the inspector. ⌘, comes back to ①'s.
 extension ContentView {
   var leftPanel: some View {
     VStack(spacing: 0) {
@@ -13,15 +13,14 @@ extension ContentView {
             ForEach(AppModel.CaptureSource.allCases, id: \.self) { Text($0.short).tag($0).help($0.rawValue) }
           }
         } else if panelsAt.page != .library {
-          // ② the film, its preset and calibrating it, its base and the frame's extent; ③ exporting:
-          // each step its own, named, not a tab of the other's.
-          Text(panelsAt.step == .demask ? "② 胶片与画面" : "③ 输出").font(.system(size: 12, weight: .semibold))
+          // ② the film, its preset and calibrating it; ③ exporting: each step its own, named, not a
+          // tab of the other's.
+          Text(panelsAt.step == .demask ? "② 胶片与预设" : "③ 输出").font(.system(size: 12, weight: .semibold))
             .frame(maxWidth: .infinity)
         }
       }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.vertical, 10)
       Divider()
-      ScrollViewReader { proxy in
-        ScrollView {
+      ScrollView {
           VStack(alignment: .leading, spacing: 18) {
             // One tab over the other as they change, cross-fading, not one under the other.
             ZStack(alignment: .topLeading) {
@@ -40,14 +39,6 @@ extension ContentView {
             .animation(.easeInOut(duration: 0.18), value: m.captureSource)
             Spacer(minLength: 16)
           }.padding(16).buttonStyle(.bordered).controlSize(.small)
-        }
-        // Into the crop (R) or the de-masking region in ②, their section brought into view as it
-        // opens: it lies last in the column, under the film, its calibration and the chart, and
-        // opened there past the window's bottom, its ratio and straightening out of sight.
-        .onChange(of: m.composing || m.tool == .region) { _, on in
-          guard on, m.page == .convert, m.convertStep == .demask else { return }
-          DispatchQueue.main.async { withAnimation(Liquid.flow) { proxy.scrollTo(Self.cropSectionID, anchor: .top) } }
-        }
       }
     }
   }

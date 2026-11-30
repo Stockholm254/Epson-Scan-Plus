@@ -227,6 +227,8 @@ struct CameraStage: View {
                 .help("对焦往远处走（Far \(s) 档）：相机在手动对焦，或按 AF 锁住焦点之后")
             }
           }
+          // Named, as the round keys are: the arrows and the ring alone read as a slider of nothing.
+          Text("对焦").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
           stepping
           Spacer(minLength: 0)
         }
@@ -253,15 +255,22 @@ struct CameraStage: View {
           Spacer()
         }
       }
-      AFKey { camera.autofocus() }.liquidName("af", in: glass)
-        .help("自动对焦（空格）：在对焦框处自动对焦一次并锁住焦点：相机能切手动对焦就切过去；不能（镜头开关在 AF）就在 DMF 里半按按住。锁住时可以步进微调，快门不会再对焦；拍完一张会松开")
-      ShutterKey(enabled: camera.connected && !camera.awaitingPicture, busy: camera.awaitingPicture, shots: camera.shots) { camera.shoot() }
-        .help(camera.awaitingPicture ? "上一张还在写入和传输，到了再拍" : "拍摄（回车）：只拍不对焦，对焦请按 AF（空格）")
-        .overlay(alignment: .topTrailing) {
-          if liquid, let toast = m.captureToast {
-            DropToast(text: toast).id(toast).transition(.scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
+      // Each round key named under it with its key, the shutter's blank face otherwise unlabelled.
+      VStack(spacing: 4) {
+        AFKey { camera.autofocus() }.liquidName("af", in: glass)
+          .help("自动对焦（空格）：在对焦框处自动对焦一次并锁住焦点：相机能切手动对焦就切过去；不能（镜头开关在 AF）就在 DMF 里半按按住。锁住时可以步进微调，快门不会再对焦；拍完一张会松开")
+        Text("对焦 · 空格").font(.system(size: 10)).foregroundStyle(.secondary).fixedSize().accessibilityHidden(true)
+      }
+      VStack(spacing: 4) {
+        ShutterKey(enabled: camera.connected && !camera.awaitingPicture, busy: camera.awaitingPicture, shots: camera.shots) { camera.shoot() }
+          .help(camera.awaitingPicture ? "上一张还在写入和传输，到了再拍" : "拍摄（回车）：只拍不对焦，对焦请按 AF（空格）")
+          .overlay(alignment: .topTrailing) {
+            if liquid, let toast = m.captureToast {
+              DropToast(text: toast).id(toast).transition(.scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
+            }
           }
-        }
+        Text("拍摄 · 回车").font(.system(size: 10)).foregroundStyle(.secondary).fixedSize().accessibilityHidden(true)
+      }
     }.buttonStyle(.bordered).controlSize(.small).disabled(!camera.connected && camera.phase != .missing)
       .animation(Liquid.flow, value: camera.focusLocked)
   }
@@ -642,7 +651,8 @@ struct CameraPanel: View {
         Spacer()
         InfoButton(text: "在取景区下方左边的「单张 / 位移 4 / 位移 16」里选，App 就把相机设好：打开或关上像素位移，设好张数。直连 PTP 时在连接里直接改，取景不停；用 Sony SDK 时它改不了这一项，App 先断开它，用相机自己的 PTP 设好，再连上，取景停十来秒。在相机菜单里改了，那里也跟着变。连接时那里先跟着相机现在的设置。间隔请在相机菜单里选最短，RAW 设为无压缩。按一次快门，相机拍一组，App 把这一组放进同一个文件夹，合成一张再转换。\n\n4 张：每张传感器移一个像素，合成的每个点红、绿、蓝都是实测的，没有去马赛克的假色，颗粒和细边缘的颜色更干净；像素数不变。\n\n16 张：4 组这样的 4 张，组与组之间再移半个像素，合成长宽各两倍的画面。半像素位移由 App 从画面上实测（相机给的常差 0.1–0.2 像素），每个点取离它最近的那一组。A7R IV 一组约 19 秒、原片约 2 GB，合成图约 1.5 GB，合成时要约 3 GB 内存。能多出的细节取决于镜头：在 Vlad's 测试标靶上，16 张比 4 张只多分辨了一个元素。\n\n勾选「超采样」时，16 张合成后再缩回传感器原生尺寸（Lanczos-3）：颜色比 4 张更干净（标靶上假色少约 30%）、噪声略低（暗处低 10–15%）、文件小四分之三；解析力和 4 张相同。\n\n一组之间胶片、相机或灯不能动：两次绿色相差超过 4%（正常约 1.5%），或 16 张的半像素位移偏离超过 0.25 像素时，App 会提醒重拍。")
       }
-      Text("在取景区下方左边的「单张 / 位移 4 / 位移 16」里选张数，App 会把相机设好" + (camera.shiftDirect ? "。" : "（取景停十来秒）。") + "间隔在相机菜单里选最短，RAW 设为无压缩。")
+      // Where it is chosen, in a few words; the camera's settings for it behind ⓘ.
+      Text("张数在取景区下方左边选" + (camera.shiftDirect ? "" : "（取景停十来秒）"))
         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Divider()
       HStack {
@@ -650,8 +660,7 @@ struct CameraPanel: View {
         Spacer()
         InfoButton(text: "去串色校准：拿走底片，灯上什么都不放，只开红灯、只开绿灯、只开蓝灯各拍一张空白帧。向导一步步说开哪种灯，每张拍完马上读出曝光和串色，不合适会说怎么改；三张都能用，就算出矩阵，和现在用的一起列出来，确认以后才换上。这三张存在应用支持文件夹的「光源标定」里，不进胶片条。\n\n之后翻拍时，读出 RAW 先按这组矩阵去串色。换了灯或相机，就再标一次；灯的亮度配比怎么调都不用重标。\n\n微距镜头的暗角和灯的不匀不在这里补：在 ② 去色罩「胶片」一节的「平场」里用一张空白帧（三种灯一起开），去串色开不开都行。")
       }
-      Text("红、绿、蓝灯各拍一张空白帧，算出这组灯读进相机别的通道有多少。")
-        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      // What it does is behind ⓘ and in the wizard's own steps.
       Button {
         m.openLightWizard()
       } label: {

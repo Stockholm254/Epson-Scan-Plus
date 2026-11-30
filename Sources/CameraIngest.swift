@@ -68,6 +68,7 @@ extension AppModel {
     sessionURL = nil
     rollName = ""
     rollNotes = ""
+    quietChecks = []
     frames = []
     thumbnails = [:]
     tablePrint = nil

@@ -107,7 +107,46 @@ struct ToneRange: Equatable {
 /// tones on the print's straight line as they go into the ends (`ToneRange.counts`).
 struct ToneRangeView: View {
   let range: ToneRange
+  /// What the histogram shows, on hover.
+  static let info = "屏幕上最终显示的这张：横轴从纯黑（0）到纯白（255），三条颜色是红、绿、蓝。所有调整都算在内（曝光、对比度、高光、阴影、白色、黑色、柔和的两端、中间调、曲线），拖哪个滑杆它都跟着变。左右两头有白条时，表示有像素切成了纯黑或纯白。\n\n下面一行和悬停时的几行说的是底片里比屏幕更多的东西：「白点以上」是有多少落在色阶的白点以上（屏幕上靠柔和的肩部收进来，或者切成白），「最亮的 0.1%」在白点以上几档；想把它们拉回来，用「白色」「高光」往左或「曝光」往负。「纯白」「纯黑」按屏幕上这张实际的像素数，有一个通道到顶或到底就算。\n\n纵向按平方根画，少量的高光也看得见。按整张的每个像素计数，只算裁切以内。"
+  /// Its line under the plot, kept to one height.
+  static let lineHeight: CGFloat = 14
+  /// The room kept for it while the frame's is worked out, or ② shows the negative.
+  static var blank: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Color.clear.frame(height: 64).padding(4).background(PlotScreen())
+      Color.clear.frame(height: Self.lineHeight)
+    }.accessibilityHidden(true)
+  }
+  /// At the inspector's top: one line under it (pure black, past white, pure white, the ends
+  /// marked when anything lands there), the rest on hover, so it keeps one height as it changes.
   var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      plot
+      HStack(spacing: 4) {
+        end("纯黑", range.atBlack, leading: true)
+        Spacer(minLength: 4)
+        Text("白点以上 \(percent(range.pastWhite))").lineLimit(1).minimumScaleFactor(0.8)
+        Spacer(minLength: 4)
+        end("纯白", range.atWhite, leading: false)
+      }.font(.system(size: 10.5)).foregroundStyle(.secondary).monospacedDigit()
+        // One height, scaled down to fit or not, so the sections under the inspector's top stay
+        // where they are as the figures change while a slider is dragged.
+        .frame(height: Self.lineHeight)
+    }
+    .help(lines.joined(separator: "\n") + "\n\n" + Self.info)
+  }
+  /// An end's share, its triangle lit when anything lands on it, as a camera's or Lightroom's.
+  private func end(_ name: String, _ share: Double, leading: Bool) -> some View {
+    let lit = share > 0.0005
+    let mark = Image(systemName: "triangle.fill").font(.system(size: 7)).foregroundStyle(lit ? Color.primary : Color.secondary.opacity(0.4))
+    return HStack(spacing: 3) {
+      if leading { mark }
+      Text("\(name) \(percent(share))").lineLimit(1).minimumScaleFactor(0.8)
+      if !leading { mark }
+    }
+  }
+  private var plot: some View {
     VStack(alignment: .leading, spacing: 4) {
       Canvas { ctx, size in
         if range.screen.count == 3 { shown(ctx, size); return }
@@ -150,11 +189,6 @@ struct ToneRangeView: View {
       .frame(height: 64)
       .padding(4).background(PlotScreen())
       .accessibilityElement().accessibilityLabel("直方图").accessibilityValue(lines.joined(separator: "；"))
-      // As many lines as the frame has, each one line: the sliders under them stay where they are
-      // while one of them is dragged and the figures change.
-      VStack(alignment: .leading, spacing: 1) {
-        ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element).lineLimit(1).minimumScaleFactor(0.7) }
-      }.font(.system(size: 11)).foregroundStyle(.secondary)
     }
   }
   /// The picture as shown, 0 to 255.

@@ -99,24 +99,29 @@ enum PhotoInfo {
 /// The key beside the frame's name under the single view: the frame's EXIF in a popover.
 struct PhotoInfoButton: View {
   let frame: FilmFrame
+  /// The frame's size and source as the window has them (`AppModel.sourceSummary`).
+  var size = ""
   @State private var shown = false
   var body: some View {
     Button {
       shown.toggle()
     } label: {
       Image(systemName: "info.circle")
-    }.buttonStyle(.borderless).keyboardShortcut("i").help("照片信息：相机、镜头、曝光和拍摄时间 · ⌘I")
+    }.buttonStyle(.borderless).keyboardShortcut("i").help((size.isEmpty ? "" : size + "\n") + "照片信息：尺寸、相机、镜头、曝光和拍摄时间 · ⌘I")
       .accessibilityLabel("照片信息")
-      .popover(isPresented: $shown, arrowEdge: .top) { PhotoInfoView(file: PhotoInfo.file(for: frame)) }
+      .popover(isPresented: $shown, arrowEdge: .top) { PhotoInfoView(file: PhotoInfo.file(for: frame), size: size) }
   }
 }
 
 struct PhotoInfoView: View {
   let file: URL?
+  /// The frame's size and source, over its EXIF, when the window gives it.
+  var size = ""
   var body: some View {
     let rows = file.map(PhotoInfo.rows) ?? []
     VStack(alignment: .leading, spacing: 10) {
       Text("照片信息").font(.system(size: 13, weight: .semibold))
+      if !size.isEmpty { Text(size).font(.system(size: 12, design: .monospaced)).textSelection(.enabled) }
       if rows.count <= 1 {
         Text(file == nil ? "这一张没有自己的文件" : "这个文件里没有拍摄信息").font(.system(size: 12)).foregroundStyle(.secondary)
       }

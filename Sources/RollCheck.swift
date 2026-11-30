@@ -122,6 +122,16 @@ extension AppModel {
     return (q3 - q1) / 2 / mid
   }
 
+  /// The roll's checks not quietened, for the row at the head of the inspector.
+  var rollCheckShown: [RollCheckItem] { rollCheck.filter { !quietChecks.contains($0.id) } }
+  /// The roll's checks quietened that still hold, for the mark by the inspector's title.
+  var rollCheckQuiet: [RollCheckItem] { rollCheck.filter { quietChecks.contains($0.id) } }
+  /// A check not told again on this roll (「这卷不再提醒」), or told again; kept with the roll.
+  func quietCheck(_ id: String, _ quiet: Bool) {
+    if quiet { quietChecks.insert(id) } else { quietChecks.remove(id) }
+    saveProject()
+  }
+
   /// Where a check's fix is set: the frame, in ② 去色罩, with 取片基.
   func applyCheckFix(_ fix: RollCheckItem.Fix) {
     switch fix {
@@ -141,7 +151,7 @@ struct RollCheckRow: View {
   @Gated var m: AppModel
   @State private var open = false
   var body: some View {
-    let items = m.rollCheck
+    let items = m.rollCheckShown
     if !items.isEmpty {
       VStack(alignment: .leading, spacing: 8) {
         Button {
@@ -161,10 +171,16 @@ struct RollCheckRow: View {
             VStack(alignment: .leading, spacing: 4) {
               if items.count > 1 { Text(item.title).font(.system(size: 11, weight: .semibold)) }
               Text(item.detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-              if let fix = item.fix {
-                switch fix {
-                case .pickBase: Button("去取片基") { m.applyCheckFix(fix) }.controlSize(.small)
+              HStack(spacing: 8) {
+                if let fix = item.fix {
+                  switch fix {
+                  case .pickBase: Button("去取片基") { m.applyCheckFix(fix) }.controlSize(.small)
+                  }
                 }
+                // Known and meant, as a calibration kept on purpose: not told on every frame.
+                Button("这卷不再提醒") { withAnimation(.snappy(duration: 0.2)) { m.quietCheck(item.id, true) } }
+                  .controlSize(.small)
+                  .help("这一卷不再在这里提醒这一条；标题旁留一个小 ⚠，点它看或重新提醒。记在这一卷的工程里，别的卷照常提醒")
               }
             }
           }
@@ -172,6 +188,40 @@ struct RollCheckRow: View {
       }.padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.yellow.opacity(0.09)))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.yellow.opacity(0.25), lineWidth: 0.5))
+    }
+  }
+}
+
+/// The roll's checks the user quietened, by the inspector's title: a small mark while any still
+/// holds, opened for what they say and to tell them again.
+struct RollCheckBadge: View {
+  @Gated var m: AppModel
+  @State private var open = false
+  var body: some View {
+    let items = m.rollCheckQuiet
+    if !items.isEmpty {
+      Button {
+        open.toggle()
+      } label: {
+        Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(.yellow.opacity(0.8))
+      }
+      .buttonStyle(.plain)
+      .help(items.count == 1 ? "这卷不再提醒的一条：\(items[0].title)" : "这卷不再提醒的 \(items.count) 条")
+      .accessibilityLabel("不再提醒的检查")
+      .popover(isPresented: $open, arrowEdge: .bottom) {
+        VStack(alignment: .leading, spacing: 10) {
+          ForEach(items) { item in
+            VStack(alignment: .leading, spacing: 4) {
+              Text(item.title).font(.system(size: 12, weight: .semibold))
+              Text(item.detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+              Button("重新提醒") {
+                m.quietCheck(item.id, false)
+                if m.rollCheckQuiet.isEmpty { open = false }
+              }.controlSize(.small)
+            }
+          }
+        }.padding(14).frame(width: 300)
+      }
     }
   }
 }

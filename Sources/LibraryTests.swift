@@ -191,7 +191,7 @@ enum LibraryTests {
     try check(model.hasProject && model.page == .capture && model.sessionURL == nil && model.frames.isEmpty,
       "新建工程 opens the modules on ① 采集, the roll's folder left to its first preview, picture or import")
     model.page = .convert
-    try check(model.convertStep == .demask, "② 去色罩's sidebar opens on the film, its base and the frame's extent")
+    try check(model.convertStep == .demask, "the library's roll opens on ② 去色罩, its film in the sidebar, its base and extent in the inspector")
     model.tool = .neutral
     model.page = .capture
     try check(model.tool == .select, "the pickers are put down on going back to capture")
