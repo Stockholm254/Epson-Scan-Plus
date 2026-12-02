@@ -488,7 +488,8 @@ struct ContentView: View {
   /// zoom's figure.
   enum BarFit { case full, icons, narrow }
   /// ② and ③'s one bar over the picture: how it is looked at (single or sheet, the loupe), which
-  /// frame it is, how it is shown (negative or positive, the zoom) and turned, and the tools.
+  /// frame it is, how it is shown (negative or positive, the zoom), the keys that turn and mirror
+  /// it, and the tools.
   func canvasBar(_ fit: BarFit) -> some View {
     HStack(spacing: 10) {
       HStack(spacing: 10) { viewControls(narrow: fit == .narrow) }.glassBar()
@@ -503,43 +504,60 @@ struct ContentView: View {
       }
       HStack(spacing: 8) {
         conversionDisplayControls(zoom: fit != .narrow)
-        orientationMenu
+        orientationKeys
       }.buttonStyle(.bordered).controlSize(.small).glassBar()
       HStack(spacing: 8) { toolControls(iconsOnly: fit != .full) }.glassBar()
     }.labelStyle(TitledUnless(compact: fit != .full))
   }
-  /// Turning and mirroring in one key, as the 画面 menu has them: this frame (or every one, synced,
-  /// or those chosen) in the single view, the whole roll on the light table.
-  var orientationMenu: some View {
-    Menu {
+  /// Turning and mirroring as keys of their own, each one click, joined as one group so that they
+  /// take little more room than a menu key would: this frame (or every one, synced, or those chosen)
+  /// in the single view, the whole roll on the light table. The mirror and 整卷一起转 are switches,
+  /// lit while on as the 负片 / 正片 beside them. The 画面 menu has them too, with ⌘R / ⇧⌘R.
+  var orientationKeys: some View {
+    let chosen = m.multiSelected ? "所选的 \(m.selection.count) 张" : nil
+    let mirror = "arrow.left.and.right.righttriangle.left.righttriangle.right"
+    return ControlGroup {
       if m.singleView {
-        Button("逆时针旋转 90°", systemImage: "rotate.left") { m.turn(clockwise: false) }
-        Button("顺时针旋转 90°", systemImage: "rotate.right") { m.turn(clockwise: true) }
+        let whom = m.syncOrientation ? "全部" : chosen ?? ""
+        Button {
+          m.turn(clockwise: false)
+        } label: {
+          Image(systemName: "rotate.left")
+        }.help(whom + "逆时针旋转 90° · ⇧⌘R").accessibilityLabel(whom + "逆时针旋转 90°")
+        Button {
+          m.turn(clockwise: true)
+        } label: {
+          Image(systemName: "rotate.right")
+        }.help(whom + "顺时针旋转 90° · ⌘R").accessibilityLabel(whom + "顺时针旋转 90°")
         Toggle(isOn: Binding(get: { m.settings.flipHorizontal == true }, set: { _ in m.toggleMirror() })) {
-          Label("水平镜像", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-        }
-        Divider()
-        Toggle(isOn: $m.syncOrientation) { Label("整卷一起转", systemImage: "link") }
+          Image(systemName: mirror)
+        }.help(m.syncOrientation ? "全部水平镜像：修正整卷胶片正反面方向" : chosen.map { $0 + "水平镜像" } ?? "水平镜像：修正胶片正反面方向")
+          .accessibilityLabel(whom + "水平镜像")
+        Toggle(isOn: $m.syncOrientation) {
+          Image(systemName: "link")
+        }.help("整卷一起转：开着时，旋转和水平镜像同步应用到本卷全部照片")
+          .accessibilityLabel("整卷一起转")
       } else {
-        Button("全卷逆时针旋转 90°", systemImage: "rotate.left") { m.turnRoll(clockwise: false) }.disabled(m.frames.isEmpty)
-        Button("全卷顺时针旋转 90°", systemImage: "rotate.right") { m.turnRoll(clockwise: true) }.disabled(m.frames.isEmpty)
+        let whom = chosen ?? "全卷"
+        Button {
+          m.turnRoll(clockwise: false)
+        } label: {
+          Image(systemName: "rotate.left")
+        }.help(whom + "逆时针旋转 90°：改变每张在单张视图和导出中的方向；转过 90° 的画面在横排的灯箱上也正立；⌘ 或 ⇧ 点选几张时只转所选的")
+          .accessibilityLabel(whom + "逆时针旋转 90°")
+        Button {
+          m.turnRoll(clockwise: true)
+        } label: {
+          Image(systemName: "rotate.right")
+        }.help(whom + "顺时针旋转 90°：改变每张在单张视图和导出中的方向；转过 90° 的画面在横排的灯箱上也正立；⌘ 或 ⇧ 点选几张时只转所选的")
+          .accessibilityLabel(whom + "顺时针旋转 90°")
         Toggle(isOn: Binding(get: { m.tableMirrored }, set: { _ in m.mirrorRoll() })) {
-          Label("全卷水平镜像", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-        }.disabled(m.frames.isEmpty)
+          Image(systemName: mirror)
+        }.help(m.multiSelected ? (m.tableMirrored ? "取消" : "") + whom + "水平镜像"
+          : m.rollMirrored ? "取消全卷水平镜像" : "全卷水平镜像：修正胶片正反面放反")
+          .accessibilityLabel(whom + "水平镜像")
       }
-    } label: {
-      // Latched while the frame is mirrored or turns with the roll, as its keys were.
-      let marked = m.singleView ? (m.settings.flipHorizontal == true || m.syncOrientation) : m.tableMirrored
-      Image(systemName: m.syncOrientation && m.singleView ? "rotate.right.fill" : "rotate.right")
-        .foregroundStyle(marked ? Color.accentColor : Color.primary)
-    }
-    .menuStyle(.button).menuIndicator(.visible).fixedSize()
-    // Its items with their words, the bar's icons-only labels left outside it.
-    .labelStyle(.titleAndIcon)
-    .help(m.singleView
-      ? "旋转和镜像" + (m.syncOrientation ? "（整卷一起转开着：全部一起）" : m.multiSelected ? "（所选的 \(m.selection.count) 张）" : "") + " · ⌘R 顺时针、⇧⌘R 逆时针，也在「画面」菜单里"
-      : (m.multiSelected ? "所选的 \(m.selection.count) 张" : "全卷") + "旋转和镜像：改变每张在单张视图和导出中的方向")
-    .accessibilityLabel("旋转和镜像")
+    }.fixedSize().disabled(!m.singleView && m.frames.isEmpty)
   }
   /// The view switch, the loupe and how the table lies; the switch narrower where the bar is.
   @ViewBuilder func viewControls(narrow: Bool = false) -> some View {
