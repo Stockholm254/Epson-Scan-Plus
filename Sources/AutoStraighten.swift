@@ -112,7 +112,9 @@ extension AppModel {
             if let o = self.frames[i].adjustments.composition, let aspect {
               self.frames[i].adjustments.composition = ImageGeometry.shrunk(o, degrees: a, aspect: aspect)
             }
+            self.frames[i].adjustments.regionFollowsCrop = true
           }
+          self.cropChanged(selectedOnly: false)
           if turns.contains(where: { self.frames[$0.index].id == self.selectedID }) { self.showStraighteningGrid() }
           self.refresh()
           self.saveProject()

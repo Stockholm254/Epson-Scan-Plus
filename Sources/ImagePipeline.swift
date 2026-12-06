@@ -79,6 +79,14 @@ struct ToneAnalysis: Equatable {
   /// lies inside the crop (`ImagePipeline.followedRegion`): in the picture as cropped, normalised
   /// from its top left, unturned. Nil where the crop is read less its outer 5%, or a region is set.
   var followed: NormalRect? = nil
+  /// The crop (裁切与拉直) read while the region follows it (`ImagePipeline.followedCrop`): in the
+  /// picture, 0–1 from its top left, unturned. Nil where the region follows the whole picture.
+  var followedCrop: NormalRect? = nil
+  /// Where the statistics read while the region follows: inside the film's edge (`followed`), else
+  /// the crop less its outer 5%; nil where that is the whole picture less 5%, or a region is set.
+  var followedPart: NormalRect? {
+    followed ?? followedCrop.map { NormalRect(x: $0.x + 0.05 * $0.width, y: $0.y + 0.05 * $0.height, width: 0.9 * $0.width, height: 0.9 * $0.height) }
+  }
   /// The share of the picture read clearer than its base by more than 0.05 D in a channel: unexposed
   /// film is the clearest there is, so a base denser than that was read off fogged rebate, edge
   /// print or a darker edge (`AppModel.baseNotes`). Nil where it was not counted.
@@ -362,18 +370,33 @@ final class ImagePipeline {
     var followed: NormalRect?
     /// Where the part lies in the picture, 0–1 from its top left.
     var rect = NormalRect.full
+    /// The crop it was read in, while the region follows the crop (`followedCrop`).
+    var crop: NormalRect? = nil
   }
   /// The part of a frame's picture the de-masking statistics read: its de-masking region where one
-  /// is set (`Adjustments.analysisRegion`); else, where the crop takes in the film's edge (rebate,
-  /// sprocket holes, edge print), the part inside it (`followedRegion`); else the whole picture, its
-  /// outer 5% left out. Every caller hands over the picture as cropped, so the single view, the film
-  /// strip, exports and the light table all read the same part.
+  /// is set (`Adjustments.analysisRegion`); else, while it follows the crop (裁切与拉直), the crop
+  /// read as the picture is below (`followedCrop`); else, where the picture takes in the film's edge
+  /// (rebate, sprocket holes, edge print), the part inside it (`followedRegion`); else the whole
+  /// picture, its outer 5% left out. Every caller hands over the picture as cropped (`FilmFrame.rect`)
+  /// and its settings, so the single view, the film strip, exports and the light table all read the
+  /// same part.
   func analysisPart(_ image: CGImage, _ settings: Adjustments) -> AnalysisPart {
     if let region = settings.analysisRegion {
       guard region.width > 0, region.height > 0, let part = try? crop(image, rect: region) else {
         return AnalysisPart(image: image, margin: 0, followed: nil)
       }
       return AnalysisPart(image: part, margin: 0, followed: nil, rect: region)
+    }
+    if let box = Self.followedCrop(settings, aspect: Double(image.width) / Double(max(1, image.height))),
+      let within = try? crop(image, rect: box)
+    {
+      // The film's edge looked for in the crop as cropped, not as the film's whole width: a crop
+      // made to the picture keeps little of the rebate, or none.
+      if let f = followedRegion(within, settings: settings, wholeFilm: false) {
+        let r = f.mapped(into: box)
+        if let part = try? crop(image, rect: r) { return AnalysisPart(image: part, margin: 0, followed: r, rect: r, crop: box) }
+      }
+      return AnalysisPart(image: within, margin: 0.05, followed: nil, rect: box, crop: box)
     }
     if let followed = followedRegion(image, settings: settings), let part = try? crop(image, rect: followed) {
       return AnalysisPart(image: part, margin: 0, followed: followed, rect: followed)
@@ -403,7 +426,29 @@ final class ImagePipeline {
   static func monochrome(_ ci: CIImage) -> CIImage { Kernels.monochrome?.apply(extent: ci.extent, arguments: [ci]) ?? ci }
   func thinnestOfCrop(_ image: CGImage, _ part: AnalysisPart, _ settings: Adjustments, maxDimension: Int) -> RGB? {
     guard part.followed != nil, settings.inputIsNegative, settings.base == nil, settings.rollBase == nil else { return nil }
-    return densities(samples(image, maxDimension: maxDimension), settings: settings, margin: 0.05).base
+    // Following the crop, the crop's: the rebate it takes in.
+    let whole = part.crop.flatMap { try? crop(image, rect: $0) } ?? image
+    return densities(samples(whole, maxDimension: maxDimension), settings: settings, margin: 0.05).base
+  }
+  /// The crop (裁切与拉直) the de-masking reads while its region follows it
+  /// (`Adjustments.regionFollowsCrop`, no region drawn): the upright box inside the crop turned back
+  /// onto the picture, whose shape is `aspect` (its width over its height), 0–1 of it from its top
+  /// left, unturned, rounded to a thousandth so that a picture read at another size lands on the
+  /// same part. Nil where the region follows the whole picture, or the crop is all of it.
+  static func followedCrop(_ s: Adjustments, aspect: Double) -> NormalRect? {
+    guard s.analysisRegion == nil, s.regionFollowsCrop == true, aspect > 0 else { return nil }
+    let degrees = s.angle ?? 0
+    guard ImageGeometry.composed(s.composition, degrees: degrees, aspect: aspect) != nil else { return nil }
+    let corners = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1), CGPoint(x: 1, y: 1)].map {
+      ImageGeometry.straightened($0, degrees: degrees, aspect: aspect, inverse: true, composition: s.composition)
+    }
+    // Turned, the crop's corners stand off an upright box: its sides at the inner two of each way.
+    let xs = corners.map { Double($0.x) }.sorted(), ys = corners.map { Double($0.y) }.sorted()
+    let edge = { (v: Double) in (min(1, max(0, v)) * 1000).rounded() / 1000 }
+    let (x0, x1, y0, y1) = (edge(xs[1]), edge(xs[2]), edge(ys[1]), edge(ys[2]))
+    guard x1 - x0 >= 0.05, y1 - y0 >= 0.05 else { return nil }
+    let box = NormalRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+    return box == .full ? nil : box
   }
   /// The pixels colour statistics use, as density above the film base, with the base found.
   func densities(_ image: CGImage, settings: Adjustments, maxDimension: Int = 300) -> (base: RGB, density: [[Double]]) {
@@ -655,7 +700,7 @@ final class ImagePipeline {
     if !settings.inputIsNegative {
       guard settings.isSlide else { return ToneAnalysis(base: .one, balance: .zero, low: 0, high: 1) }
       var a = slideAnalysis(part.image, settings: settings, margin: part.margin)
-      a.followed = part.followed
+      (a.followed, a.followedCrop) = (part.followed, part.crop)
       return a
     }
     let read = samples(part.image, maxDimension: 300)
@@ -663,7 +708,7 @@ final class ImagePipeline {
       base: thinnestOfCrop(image, part, settings, maxDimension: 300),
       correct: leakCorrection(settings, profile: profile, part: part, width: read.width, height: read.height))
     var a = analyze(base: base, density: density, settings: settings, profile: profile)
-    a.followed = part.followed
+    (a.followed, a.followedCrop) = (part.followed, part.crop)
     if let n = density.first?.count, n > 0 {
       var clearer = 0
       for i in 0..<n where density[0][i] < -0.05 || density[1][i] < -0.05 || density[2][i] < -0.05 { clearer += 1 }

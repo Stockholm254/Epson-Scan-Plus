@@ -105,8 +105,9 @@ enum FrameCropTests {
     model.select(model.frames[0].id)
     let one = cropped(roll: false)
     let first = model.frames[0]
-    // The crop (②'s and ③'s, from 0.26.20), the frame's extent left whole so the colours stay.
+    // The crop (②'s and ③'s, from 0.26.20), the frame's extent left whole; its region follows it.
     try check(first.rect == .full && first.adjustments.composition != nil && first.adjustments.angle != nil
+      && first.adjustments.regionFollowsCrop == true
       && model.frames.dropFirst().allSatisfy { $0.rect == .full && $0.adjustments.composition == nil }
       && one?.contains("已自动裁切") == true,
       "the selected copy is cropped and straightened by the crop, its extent left whole, checked against the frames beside it; the others are left: \(one ?? "-")")

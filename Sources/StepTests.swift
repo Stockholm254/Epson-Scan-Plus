@@ -270,7 +270,7 @@ enum StepTests {
     model.useTool(.neutral)
     try check(model.convertStep == .grade && model.tool == .neutral, "the grey picker in ② takes the window to ③, where it belongs")
     // ③'s own crop, as Lightroom's in Develop: the picture cropped and turned inside the frame ②
-    // cut, the de-masking reading ②'s, so the colours stay.
+    // cut; the de-masking follows it while no region is drawn (from 0.26.25).
     model.selectedID = ids[1]
     model.frames[1].adjustments = Adjustments()
     model.useTool(.crop)
@@ -280,8 +280,9 @@ enum StepTests {
     // Wide, near the picture's edge: it does not fit once the picture turns.
     let box = NormalRect(x: 0.02, y: 0.05, width: 0.9, height: 0.6)
     model.setComposition(box)
-    try check(composingThere && model.frames[1].adjustments.composition == box && model.analysisKey(model.frames[1]) == colours,
-      "the crop in ③ stays in ③ and crops the picture there, the de-masking (its analysis) as it was")
+    try check(composingThere && model.frames[1].adjustments.composition == box && model.analysisKey(model.frames[1]) != colours
+      && model.frames[1].adjustments.regionFollowsCrop == true,
+      "the crop in ③ stays in ③ and crops the picture there, the de-masking (its analysis) following it")
     // Turned, the box stays on the picture: of its shape about its middle, as large as fits.
     model.straighten(10)
     let turned = model.frames[1].adjustments.composition

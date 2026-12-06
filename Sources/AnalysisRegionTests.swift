@@ -44,6 +44,36 @@ enum AnalysisRegionTests {
       String(format: "and differ from the whole picture's, whose thinnest film and cast lie outside the region: blue balance %.3f against %.3f",
         inRegion.balance.b, everywhere.balance.b))
 
+    // Following the crop (裁切与拉直, from 0.26.25): the crop read as a picture of its own, less its
+    // outer 5%; a frame cropped before reads its whole picture still.
+    var cropped = plain
+    cropped.composition = NormalRect(x: 0, y: 0, width: 0.5, height: 1)
+    var follows = cropped
+    follows.regionFollowsCrop = true
+    let cropPart = pipe.analysisPart(negative, follows), oldPart = pipe.analysisPart(negative, cropped)
+    let inCrop = pipe.analyze(negative, settings: follows, profile: profile)
+    let cropAlone = pipe.analyze(part, settings: plain, profile: profile)
+    let oldWhole = pipe.analyze(negative, settings: cropped, profile: profile)
+    try check(cropPart.rect == NormalRect(x: 0, y: 0, width: 0.5, height: 1) && abs(cropPart.margin - 0.05) < 1e-9 && inCrop.followedCrop != nil
+      && near(inCrop.base, cropAlone.base) && near(inCrop.balance, cropAlone.balance) && abs(inCrop.low - cropAlone.low) < 1e-6
+      && abs(inCrop.high - cropAlone.high) < 1e-6,
+      "a region that follows the crop reads the crop as a picture of its own, its outer 5% left out")
+    try check(oldPart.rect == .full && oldPart.crop == nil && near(oldWhole.base, everywhere.base) && near(oldWhole.balance, everywhere.balance),
+      "a frame cropped before 0.26.25 reads its whole picture, its colours as they were")
+    // Turned, the part read is an upright box inside the turned crop.
+    var turned = follows
+    (turned.angle, turned.composition) = (3, NormalRect(x: 0.2, y: 0.15, width: 0.6, height: 0.7))
+    let tilted = ImagePipeline.followedCrop(turned, aspect: 1.6)
+    let inside = tilted.map { t in
+      [CGPoint(x: t.x, y: t.y), CGPoint(x: t.x + t.width, y: t.y), CGPoint(x: t.x, y: t.y + t.height), CGPoint(x: t.x + t.width, y: t.y + t.height)]
+        .allSatisfy { p in
+          let q = ImageGeometry.straightened(p, degrees: 3, aspect: 1.6, composition: turned.composition)
+          return q.x > -0.002 && q.x < 1.002 && q.y > -0.002 && q.y < 1.002
+        }
+    } ?? false
+    try check(inside && tilted.map { $0.width > 0.45 && $0.height > 0.5 } == true,
+      "a turned crop is read in the upright box inside it: \(tilted.map { "\($0.cg)" } ?? "none")")
+
     // The crop changed: the region stays where it lay on the film, cut to the crop, or follows the
     // picture again once it falls outside.
     var frame = FilmFrame(name: "01", rect: .full, format: "翻拍")
@@ -90,6 +120,34 @@ enum AnalysisRegionTests {
     try check(set && undone && ownKept && resetKept && tinyIgnored && model.frames[0].adjustments.analysisRegion == nil
       && model.frames.count == 2 && model.singleView,
       "the region is set and undone as an edit, each frame keeps its own through 同步到本卷 and 重置, a box under 3% is left out, and ⌫ with its tool up follows the picture again, the frame kept")
+
+    // A new frame's region follows its crop; one cropped before 0.26.25 reads its whole picture
+    // until 跟随画面 is pressed or its crop changed. The analysis key follows the crop only then.
+    let newFollows = model.frames[1].adjustments.regionFollowsCrop == true
+    model.frames[1].adjustments.regionFollowsCrop = nil
+    model.frames[1].adjustments.composition = NormalRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5)
+    model.select(model.frames[1].id)
+    let oldReadsWhole = AppModel.readsWholePicture(model.frames[1])
+    let oldKey = model.analysisKey(model.frames[1])
+    model.frames[1].adjustments.composition = NormalRect(x: 0.2, y: 0.1, width: 0.5, height: 0.5)
+    let oldKeyStays = model.analysisKey(model.frames[1]) == oldKey
+    model.setAnalysisRegion(nil)
+    let followsByKey = model.frames[1].adjustments.regionFollowsCrop == true && !AppModel.readsWholePicture(model.frames[1])
+    edits.undo()
+    let undoneToWhole = model.frames[1].adjustments.regionFollowsCrop == nil
+    model.setComposition(NormalRect(x: 0.2, y: 0.1, width: 0.5, height: 0.6))
+    let followsByCrop = model.frames[1].adjustments.regionFollowsCrop == true
+    let cropKey = model.analysisKey(model.frames[1])
+    model.setComposition(NormalRect(x: 0.3, y: 0.1, width: 0.5, height: 0.6))
+    let keyMoves = model.analysisKey(model.frames[1]) != cropKey
+    model.setAnalysisRegion(region)
+    let drawnKey = model.analysisKey(model.frames[1])
+    model.setComposition(NormalRect(x: 0.2, y: 0.1, width: 0.5, height: 0.6))
+    let drawnKeyStays = model.analysisKey(model.frames[1]) == drawnKey
+    let pasteQuiet = !SettingsGroup.crop.isSet(in: model.frames[0].adjustments) && !SettingsGroup.region.isSet(in: Adjustments.newFrame)
+    model.select(model.frames[0].id)
+    try check(newFollows && oldReadsWhole && oldKeyStays && followsByKey && undoneToWhole && followsByCrop && keyMoves && drawnKeyStays && pasteQuiet,
+      "a new frame's region follows its crop and one cropped before reads its whole picture until 跟随画面 (undone as an edit) or a new crop; the analysis then reads the crop, not while a region is drawn; following it is no setting to paste")
 
     // On the canvas: a drag with the tool draws the region where the pointer went, in the picture's
     // own coordinates; cyan shows only where there is a region, or its tool is up.

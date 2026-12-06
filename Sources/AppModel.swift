@@ -972,7 +972,9 @@ final class AppModel: ObservableObject {
     change(name) {
       $0.angle = abs(a) < 0.005 ? nil : a
       if let o = $0.composition, let aspect { $0.composition = ImageGeometry.shrunk(o, degrees: a, aspect: aspect) }
+      $0.regionFollowsCrop = true
     }
+    cropChanged()
     showStraighteningGrid()
   }
   /// ③'s crop of the selected frame, an upright box of its turned picture (`Adjustments.composition`),
@@ -987,8 +989,17 @@ final class AppModel: ObservableObject {
     let kept = ImageGeometry.composed(nil, degrees: degrees, aspect: aspect) ?? .full
     if let b = o, abs(b.x - kept.x) < 1e-4, abs(b.y - kept.y) < 1e-4, abs(b.width - kept.width) < 1e-4, abs(b.height - kept.height) < 1e-4 { o = nil }
     guard o != frame.adjustments.composition else { return }
-    change("裁切") { $0.composition = o }
+    change("裁切") { ($0.composition, $0.regionFollowsCrop) = (o, true) }
     updateThumbnails()
+    cropChanged()
+  }
+  /// After a crop changed: what reads the frames' crops while their regions follow them, the roll's
+  /// slope estimate and a print the roll shares, read again; for the selected frame alone, only
+  /// while its region follows its crop.
+  func cropChanged(selectedOnly: Bool = true) {
+    if selectedOnly, settings.analysisRegion != nil { return }
+    updateRollSlopes()
+    if settings.printsWithRoll { updateRollPrint() }
   }
   /// `box` (nil, the largest of its shape) of the part `from` of a frame's file turned by `degrees`,
   /// as the box showing the same of the film from the part `to` turned the same; the aspects are
@@ -1042,6 +1053,7 @@ final class AppModel: ObservableObject {
       let box = Self.movedComposition(f.adjustments.composition, degrees: degrees, from: f.rect, fromAspect: fromAspect, to: whole, toAspect: toAspect)
       frames[i].rect = whole
       frames[i].adjustments.composition = Self.storedComposition(box, degrees: degrees, aspect: toAspect)
+      frames[i].adjustments.regionFollowsCrop = true
       done += 1
     }
     updateRollBase()
@@ -1176,8 +1188,15 @@ final class AppModel: ObservableObject {
   }
   /// The part of the single frame's picture the de-masking reads while its region follows the
   /// picture: inside the film's edge where the crop takes some in (`ToneAnalysis.followed`), else
-  /// all but the outer 5%. In the picture as cropped, normalised from its top left, unturned.
-  var followedRegion: CGRect { toneAnalysis?.followed?.cg ?? FilmCanvasView.followRegion }
+  /// the crop's or the whole picture's all but the outer 5% (`ToneAnalysis.followedPart`). In the
+  /// picture as cropped, normalised from its top left, unturned.
+  var followedRegion: CGRect { toneAnalysis?.followedPart?.cg ?? FilmCanvasView.followRegion }
+  /// A frame cropped before 0.26.25 whose region follows the picture: its whole picture read, not
+  /// its crop (`Adjustments.regionFollowsCrop`), until its crop is changed or 跟随画面 pressed.
+  static func readsWholePicture(_ f: FilmFrame) -> Bool {
+    let a = f.adjustments
+    return a.analysisRegion == nil && a.regionFollowsCrop != true && (a.composition != nil || abs(a.angle ?? 0) > 0.0001)
+  }
   /// The de-masking region of the selected frame (`Adjustments.analysisRegion`), in its picture's
   /// crop; nil follows the picture. Too small a box to read (under 3% either way) is left out.
   func setAnalysisRegion(_ region: NormalRect?) {
@@ -1185,14 +1204,18 @@ final class AppModel: ObservableObject {
     if let r = region, r.width < 0.03 || r.height < 0.03 { return }
     // Kept as given inside the picture; cut to it only where it reaches past.
     let r = region.map { NormalRect.full.contains($0) ? $0 : NormalRect($0.cg) }
-    guard r != settings.analysisRegion else { return }
-    change(r == nil ? "去色罩区域跟随画面" : "去色罩区域") { $0.analysisRegion = r }
+    // 跟随画面 on a frame cropped before 0.26.25: its region follows the crop from now on.
+    guard r != settings.analysisRegion || (r == nil && settings.regionFollowsCrop != true) else { return }
+    change(r == nil ? "去色罩区域跟随画面" : "去色罩区域") {
+      $0.analysisRegion = r
+      if r == nil { $0.regionFollowsCrop = true }
+    }
     updateRollSlopes()
     updateThumbnails()
     // A roll printed as one reads every frame's region.
     if settings.printsWithRoll { updateRollPrint() }
     status = r.map { String(format: "去色罩区域：画面的 %.0f%%，片基估计、白平衡和色阶只看这里", $0.width * $0.height * 100) }
-      ?? "去色罩区域跟随画面：去掉四边 5%，裁切里带着片边（片基、齿孔、边字）时只看片边以内"
+      ?? "去色罩区域跟随画面裁切：只看裁切以内，去掉四边 5%；裁切里带着片边（片基、齿孔、边字）时只看片边以内"
   }
   func useTool(_ value: CanvasTool) {
     // A black and white negative has no grey to pick: its three channels are one (N, the menu).
@@ -1881,8 +1904,8 @@ final class AppModel: ObservableObject {
             missed.append(self.frames[i].name)
             continue
           }
-          // The crop, the frame's extent left as it is so the colours stay: the picture inside the
-          // edges found, as the extent cut to them and turned showed it before 0.26.20.
+          // The crop, the frame's extent left as it is: the picture inside the edges found, as the
+          // extent cut to them and turned showed it before 0.26.20; its region follows it.
           let frame = self.frames[i], degrees = crop.angle ?? 0
           guard let toAspect = self.frameAspect(frame), let fromAspect = self.aspect(of: crop.rect, in: frame) else {
             missed.append(frame.name)
@@ -1891,12 +1914,14 @@ final class AppModel: ObservableObject {
           let box = Self.movedComposition(nil, degrees: degrees, from: crop.rect, fromAspect: fromAspect, to: frame.rect, toAspect: toAspect)
           self.frames[i].adjustments.angle = crop.angle
           self.frames[i].adjustments.composition = Self.storedComposition(box, degrees: degrees, aspect: toAspect)
+          self.frames[i].adjustments.regionFollowsCrop = true
           cropped.append(self.frames[i])
         }
         if !cropped.isEmpty {
           self.refresh()
           self.saveProject()
           self.updateThumbnails()
+          self.cropChanged(selectedOnly: false)
         }
         let not = missed.isEmpty ? "" : "第 " + missed.joined(separator: "、") + " 张没找到片框的边"
         if cropped.isEmpty {
@@ -2364,7 +2389,7 @@ final class AppModel: ObservableObject {
     a.flipHorizontal = kept.flipHorizontal
     a.angle = kept.angle
     // Part of the picture, as the crop is: reset on its own (跟随画面).
-    a.analysisRegion = kept.analysisRegion
+    (a.analysisRegion, a.regionFollowsCrop) = (kept.analysisRegion, kept.regionFollowsCrop)
     // How the picture was read, not a setting: a copy shot keeps its colour noise reduction.
     a.colourNoise = kept.colourNoise
     // The roll's print is the roll's, not this frame's.
@@ -3291,6 +3316,7 @@ final class AppModel: ObservableObject {
       // unless chosen (`SettingsGroup.region`); so is ③'s crop (`.crop`). ②'s 画面, a picture a file
       // each's crop of it, goes to another such only when chosen (`.frameCrop`).
       frames[i].adjustments.analysisRegion = own.analysisRegion
+      frames[i].adjustments.regionFollowsCrop = own.regionFollowsCrop
       frames[i].adjustments.composition = own.composition
       if let groups {
         if groups.contains(.frameCrop), scope != .grading, frames[i].id != s.id, frames[i].sourcePath != nil, s.sourcePath != nil,
@@ -3300,7 +3326,9 @@ final class AppModel: ObservableObject {
           frames[i].rect = s.rect
           reframed = true
         }
-        if groups.contains(.region), scope != .grading { frames[i].adjustments.analysisRegion = s.adjustments.analysisRegion }
+        if groups.contains(.region), scope != .grading {
+          (frames[i].adjustments.analysisRegion, frames[i].adjustments.regionFollowsCrop) = (s.adjustments.analysisRegion, s.adjustments.regionFollowsCrop)
+        }
         // The base picked by hand, read again on this frame where it was picked: its own exposure,
         // flat field and crosstalk, not the picked frame's.
         if groups.contains(.basePoint), scope != .grading, frames[i].id != s.id, let place = s.adjustments.basePicked,
@@ -3609,6 +3637,8 @@ final class AppModel: ObservableObject {
     (kept.inputGamma, kept.inputIsNegative, kept.reversal, kept.monochrome, kept.filmEdges) = (a.inputGamma, a.inputIsNegative, a.reversal, a.monochrome, a.filmEdges)
     (kept.base, kept.rollBase, kept.analysisRegion) = (a.base, a.rollBase, a.analysisRegion)
     (kept.rotation, kept.flipHorizontal, kept.angle) = (a.rotation, a.flipHorizontal, a.angle)
+    // The crop, read while the region follows it (`ImagePipeline.followedCrop`).
+    if a.analysisRegion == nil, a.regionFollowsCrop == true { (kept.regionFollowsCrop, kept.composition) = (true, a.composition) }
     f.adjustments = kept
     // Its dust and repairs hashed, as the analysis key has them (`spotsKey`).
     let spots = spotsKey(f.dust, f.heals)
@@ -4821,7 +4851,10 @@ final class AppModel: ObservableObject {
       // Vibrance is not one: it is in the conversion's saturation, whose reach the analysis measures.
       (s.texture, s.clarity, s.dehaze, s.mixer, s.grading) = (nil, nil, nil, nil, nil)
       if loose { (s.saturation, s.vibrance) = (1, nil) }
-      (s.rotation, s.flipHorizontal, s.angle, s.composition) = (0, nil, nil, nil)
+      // The crop and angle read only while the region follows the crop (`ImagePipeline.followedCrop`).
+      let follows = s.analysisRegion == nil && s.regionFollowsCrop == true
+      (s.rotation, s.flipHorizontal) = (0, nil)
+      if !follows { (s.angle, s.composition) = (nil, nil) }
       f.adjustments = s
     }
     // Its dust and its repairs by a hash of all they hold, not written out: a copy's hundred or so

@@ -471,7 +471,7 @@ struct Adjustments: Codable, Equatable {
     }
   }
   /// A new frame's settings: the automatic ends as they are now found.
-  static var newFrame: Adjustments { var a = Adjustments(); a.ends = 2; return a }
+  static var newFrame: Adjustments { var a = Adjustments(); a.ends = 2; a.regionFollowsCrop = true; return a }
   var exposure = 0.0
   var warmth = 0.0
   var tint = 0.0
@@ -666,6 +666,12 @@ struct Adjustments: Codable, Equatable {
   /// picture is shown and exported is the crop's alone; a base picked or found at the film's edges
   /// still comes from where it was read.
   var analysisRegion: NormalRect? = nil
+  /// While no region is set, whether it follows the crop (裁切与拉直, `composition` and `angle`):
+  /// the base estimate, white balance, levels and reach then read the crop, less its outer 5% or
+  /// inside the film's edge where the crop takes some in (`ImagePipeline.followedCrop`). A new
+  /// frame's, and set whenever the crop is changed or 跟随画面 is pressed (from 0.26.25). Nil, a
+  /// frame cropped before: it reads its whole picture still, so its colours stay as they were.
+  var regionFollowsCrop: Bool? = nil
   var neutralSample: RGB? = nil  // Encoded negative values, recalculated if the film/base changes.
   /// Where `neutralSample` was picked, normalised in the frame's picture (not its crop); nil when
   /// not known.
@@ -724,9 +730,9 @@ struct Adjustments: Codable, Equatable {
   /// quarter turns and the mirror), 0–1 from its top left. Nil, the largest box of the picture's own
   /// shape inside, centred, as straightening always kept. Kept inside the turned picture: one that
   /// does not fit, after the frame's crop or angle changed, is taken as the largest of its shape
-  /// about its middle that does (`ImageGeometry.composed`). Nothing that de-masks reads it: ②'s base,
-  /// white balance and levels read the frame's crop (`FilmFrame.rect`), so a crop in ③ leaves the
-  /// colours as they are.
+  /// about its middle that does (`ImageGeometry.composed`). While the de-masking region follows the
+  /// crop (`regionFollowsCrop`, no region drawn), the base estimate, white balance and levels read
+  /// inside it; a frame cropped before 0.26.25 reads its whole picture (`FilmFrame.rect`) still.
   var composition: NormalRect? = nil
   /// A light-leak repair from 去漏光, applied in the conversion before ③'s grading (`LeakFix`);
   /// each frame's own, never synced, pasted or reset with the rest.
@@ -1118,12 +1124,14 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
       let kept = a
       a.takeGrading(from: o)
       for g in Self.allCases where g.scope == .grading && g != .otherGrading { g.take(&a, from: kept) }
-    case .crop: (a.composition, a.angle) = (o.composition, o.angle)
+    // Whether the region follows the crop goes with it: given back as it was where a group is put
+    // back (`otherGrading`), a frame's own.
+    case .crop: (a.composition, a.angle, a.regionFollowsCrop) = (o.composition, o.angle, o.regionFollowsCrop)
     case .base: (a.base, a.basePicked) = (o.base, o.basePicked)
     case .reading: (a.inputGamma, a.inputIsNegative, a.reversal) = (o.inputGamma, o.inputIsNegative, o.reversal)
     // The frame's own box, not of its settings: given by `AppModel.give`.
     case .frameCrop, .basePoint: break
-    case .region: a.analysisRegion = o.analysisRegion
+    case .region: (a.analysisRegion, a.regionFollowsCrop) = (o.analysisRegion, o.regionFollowsCrop)
     }
   }
   /// Whether `a` has this group otherwise than `plain` (a new frame's); curves that change nothing,
@@ -1136,6 +1144,8 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
     }
     var b = plain
     take(&b, from: a)
+    // Whether the region follows the crop is the frame's own bookkeeping, not a setting it has.
+    b.regionFollowsCrop = plain.regionFollowsCrop
     return b != plain
   }
   /// What `a` has of this group, in a few words, as the sheet lists it beside its name.

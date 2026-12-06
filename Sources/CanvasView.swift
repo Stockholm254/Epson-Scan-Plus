@@ -733,7 +733,8 @@ final class FilmCanvasView: NSView {
     let topLeft = { (points: [CGPoint]) in points.min { $0.x + $0.y < $1.x + $1.y }! }
     drawTag("画面裁切", at: topLeft(picture), colour: amber)
     let first = topLeft(box)
-    let following = model.toneAnalysis?.followed != nil ? "去色罩区域 · 跟随画面，避开片边" : "去色罩区域 · 跟随画面"
+    let following = AppModel.readsWholePicture(frame) ? "去色罩区域 · 跟随整张（裁切在 0.26.25 以前）"
+      : model.toneAnalysis?.followed != nil ? "去色罩区域 · 跟随画面，避开片边" : "去色罩区域 · 跟随画面"
     drawTag(set == nil ? following : "去色罩区域", at: CGPoint(x: first.x, y: first.y + 24), colour: cyan)
   }
   /// Over the single frame's crop, the pointer shows what a press there would resize: a corner or

@@ -47,7 +47,7 @@ enum Shortcuts {
     ]),
     Group(title: "画面上的工具", keys: [
       Key(keys: cap(.select), does: "选择"),
-      Key(keys: cap(.crop), does: "裁切与拉直（琥珀色），像 Lightroom：② 和 ③ 是同一个裁切，颜色不变"),
+      Key(keys: cap(.crop), does: "裁切与拉直（琥珀色），像 Lightroom：② 和 ③ 是同一个裁切；去色罩区域跟随画面时颜色按裁切以内算"),
       Key(keys: "R", does: "同 " + cap(.crop) + "，像 Lightroom 的裁切键"),
       Key(keys: cap(.region), does: "去色罩区域（青色）"),
       Key(keys: cap(.base), does: "取片基"),

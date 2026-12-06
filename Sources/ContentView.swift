@@ -620,7 +620,7 @@ struct ContentView: View {
         }.buttonStyle(KeyStyle(latched: latched)).controlSize(.small)
           .disabled(ownCrop && m.selected == nil)
           .help(!ownCrop ? t.help : latched ? "完成裁切 · R 或回车"
-            : "裁切与拉直（琥珀色）：画面在自己的范围里转着显示，拖四角和边裁切，框里拖动移动，框外拖动旋转，按住 ⌥ 拖一条线拉直；只管构图，颜色不变。② 和 ③ 是同一个裁切，比例、叠加线和自动裁切在「裁切与拉直」里 · R 或 C")
+            : "裁切与拉直（琥珀色）：画面在自己的范围里转着显示，拖四角和边裁切，框里拖动移动，框外拖动旋转，按住 ⌥ 拖一条线拉直；去色罩区域跟随画面时，颜色按裁切以内重算。② 和 ③ 是同一个裁切，比例、叠加线和自动裁切在「裁切与拉直」里 · R 或 C")
           .accessibilityLabel(ownCrop ? "裁切与拉直" : t.rawValue)
       }
       // ②'s last, optional part: the frame shown into 去漏光, and back with its repair into ③.
@@ -1540,7 +1540,9 @@ struct ContentView: View {
           Text(m.tool == .region ? "完成" : "框选").lineLimit(1).fixedSize()
         }.buttonStyle(KeyStyle(latched: m.tool == .region)).font(.system(size: 11)).disabled(m.selected == nil)
           .help("在画面上拖出青色的框：片基估计、白平衡和色阶只看框里 · M")
-        Button("跟随画面") { m.setAnalysisRegion(nil) }.font(.system(size: 11)).disabled(region == nil)
+        // Also on a frame cropped before 0.26.25, which reads its whole picture: to its crop.
+        Button("跟随画面") { m.setAnalysisRegion(nil) }.font(.system(size: 11))
+          .disabled(region == nil && !(m.selected.map(AppModel.readsWholePicture) ?? false))
           .help("不再单独框选：按画面裁切，去掉四边 5%；裁切里带着片边时只看片边以内")
       }
       WidthFit {
@@ -1548,19 +1550,21 @@ struct ContentView: View {
       } compact: {
         VStack(alignment: .leading, spacing: 4) { name; keys }
       }
-      Text(region.map { String(format: "框选了画面的 %.0f%%：片基估计、白平衡、色阶和高光只看青色框里，显示和导出仍按琥珀色的画面裁切", $0.width * $0.height * 100) }
-        ?? (m.toneAnalysis?.followed.map { String(format: "跟随画面裁切：裁切里带着片边（片基、齿孔、边字），只看片边以内的 %.0f%%（青色虚线）。要避开漏光或一大片天空，框选只想让去色罩看的地方", $0.width * $0.height * 100) }
-          ?? "跟随画面裁切（去掉四边 5%；裁切里带着片边时只看片边以内）。要避开漏光、片夹或一大片天空，框选只想让去色罩看的地方"))
+      Text(region.map { String(format: "框选了画面的 %.0f%%：片基估计、白平衡、色阶和高光只看青色框里，显示和导出仍按琥珀色的画面裁切；改裁切颜色不变", $0.width * $0.height * 100) }
+        ?? (m.selected.map(AppModel.readsWholePicture) == true
+          ? "跟随整张画面：这张在 0.26.25 以前裁切，颜色按整张读，不看裁切。点「跟随画面」或再动一次裁切，改为只看裁切以内（颜色可能变一点）"
+          : m.toneAnalysis?.followed.map { String(format: "跟随画面裁切：裁切里带着片边（片基、齿孔、边字），只看片边以内的 %.0f%%（青色虚线）。改裁切时颜色按新的范围重算；要颜色不随裁切变，或避开漏光、一大片天空，框选只想让去色罩看的地方", $0.width * $0.height * 100) }
+          ?? "跟随画面裁切：只看裁切以内，去掉四边 5%，裁切里带着片边时只看片边以内；改裁切时颜色按新的范围重算。要颜色不随裁切变，或避开漏光、片夹、一大片天空，框选只想让去色罩看的地方"))
         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
   }
   /// The crop and straightening, as Lightroom's crop overlay in Develop (R): one for ② and ③ (from
-  /// 0.26.20), the picture cropped and turned inside the frame's extent, the de-masking left reading
-  /// the extent, so the colours stay. In ②, with the de-masking region under it.
+  /// 0.26.20), the picture cropped and turned inside the frame's extent; the de-masking reads inside
+  /// it while its region follows it (from 0.26.25). In ②, with the de-masking region under it.
   func cropSection(demasking: Bool) -> some View {
     let composing = m.composing
     return PanelSection("裁切与拉直", key: "composition", open: false,
-      info: "像 Lightroom 修改照片里的裁切（R）：② 和 ③ 是同一个裁切。按画面上方工具条里琥珀色的「裁切」，或按 R（C 也可以），画面在它自己的范围里转着显示，琥珀色的框保持正的。拖四角和边改大小，框里拖动移动，框外拖动旋转画面，框始终留在画面上，转出的空角不会进来；按住 ⇧ 拖角保持现在的比例，⌥ 拖一条线按它拉直，X 横竖互换，O 换叠加线（三分、网格、黄金分割、对角线），方向键移动一点，回车或再按 R 完成；Esc 取消这一次的裁切和旋转，回到按「裁切」之前（⌘Z 再拿回来）。\n\n裁切只管构图，颜色不变：片基、白平衡、色阶按整张画面读（去掉四边 5%，画面里带着片边时只看片边以内）；要避开漏光、片夹或一大片天空，在 ② 用青色的「去色罩区域」框选。\n\n翻拍的照片可以「自动裁切」：找出片框的四条边（片边或片间的片基转入画面的地方），裁到画面以内一点，并按边拉直；「本张」只裁这一张，「整卷」整卷一起裁。同一卷翻拍时放大倍率不变，每张的画面大小差不多：哪张的一条边找错了，就按其他张的画面大小改正。\n\n0.26.20 以前在 ② 的「画面范围」里裁过的画面，颜色仍按那时的范围读，裁切也只能在那个范围里；按「还原范围」放开到整张，裁切不变，之后可以裁到原来的范围以外，颜色改按整张读，可能变一点。\n\n拉直最多 ±45°，裁切时按 [ ] 每次 0.1°，加 ⇧ 每次 1°。「还原」回到整幅画面、不拉直。",
+      info: "像 Lightroom 修改照片里的裁切（R）：② 和 ③ 是同一个裁切。按画面上方工具条里琥珀色的「裁切」，或按 R（C 也可以），画面在它自己的范围里转着显示，琥珀色的框保持正的。拖四角和边改大小，框里拖动移动，框外拖动旋转画面，框始终留在画面上，转出的空角不会进来；按住 ⇧ 拖角保持现在的比例，⌥ 拖一条线按它拉直，X 横竖互换，O 换叠加线（三分、网格、黄金分割、对角线），方向键移动一点，回车或再按 R 完成；Esc 取消这一次的裁切和旋转，回到按「裁切」之前（⌘Z 再拿回来）。\n\n去色罩区域跟随画面时，片基、白平衡、色阶按裁切以内读（去掉四边 5%，裁切里带着片边时只看片边以内），改了裁切，颜色按新的范围重算；要颜色不随裁切变，或避开漏光、片夹、一大片天空，在 ② 用青色的「去色罩区域」框选。0.26.25 以前裁切的画面照旧按整张读，颜色不变；再动一次裁切或按「跟随画面」，改为按裁切读。\n\n翻拍的照片可以「自动裁切」：找出片框的四条边（片边或片间的片基转入画面的地方），裁到画面以内一点，并按边拉直；「本张」只裁这一张，「整卷」整卷一起裁。同一卷翻拍时放大倍率不变，每张的画面大小差不多：哪张的一条边找错了，就按其他张的画面大小改正。\n\n0.26.20 以前在 ② 的「画面范围」里裁过的画面，颜色仍按那时的范围读，裁切也只能在那个范围里；按「还原范围」放开到整张，裁切不变，之后可以裁到原来的范围以外，颜色改按裁切读，可能变一点。\n\n拉直最多 ±45°，裁切时按 [ ] 每次 0.1°，加 ⇧ 每次 1°。「还原」回到整幅画面、不拉直。",
       forced: composing || (demasking && m.tool == .region)
     ) {
       // What was done shows in its title row, where the crop key was until 0.26.22 (the bar over
@@ -1629,7 +1633,7 @@ struct ContentView: View {
             Text("自动裁切").font(.system(size: 12)).foregroundStyle(.secondary)
             Spacer()
             Button("本张") { m.autoCrop(roll: false) }.font(.system(size: 11))
-              .help("按片框的四条边裁到画面以内，并按边拉直；颜色不变。⌘Z 撤销，原文件不改")
+              .help("按片框的四条边裁到画面以内，并按边拉直；去色罩区域跟随画面时颜色按裁切以内重算。⌘Z 撤销，原文件不改")
             Button("整卷") { m.autoCrop(roll: true) }.font(.system(size: 11))
               .help("整卷每张都按片框自动裁切；哪张的边找错了，按其他张的画面大小改正。⌘Z 撤销，原文件不改")
           }

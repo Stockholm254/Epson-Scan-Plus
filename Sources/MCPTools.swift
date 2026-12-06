@@ -80,7 +80,7 @@ enum MCPTools {
     ]),
     Tool(name: "pick_film_base", description: "在指定位置取片基（只应点在未曝光的橙色片基上，例如画面边缘的片间）；会关闭自动白平衡以保留取样。", properties: point, required: ["x", "y"]),
     Tool(name: "auto_straighten", description: "自动拉直选中的这张，像 Lightroom 裁切里的「自动」：在画面里找地平线（在本机用 macOS 的视觉框架），按它放平，③ 的裁切留在画面上；找不到清楚的地平线时不改动，说明原因。用 select_by_marks 选了几张时，每张按自己的地平线。地平线本来就该是斜的照片（有意的倾斜构图）不要用。可用 undo 撤销。", properties: [:]),
-    Tool(name: "auto_crop", description: "翻拍的照片自动裁切：按片框的四条边裁到画面以内，并按边拉直（设的是 App 里 ② 和 ③ 共用的「裁切与拉直」，颜色不变）。默认只裁选中的这张；whole_roll 为 true 时整卷一起裁。和本卷其他张的画面大小对照，改正找错的边。可用 undo 撤销，原文件不改。", properties: [
+    Tool(name: "auto_crop", description: "翻拍的照片自动裁切：按片框的四条边裁到画面以内，并按边拉直（设的是 App 里 ② 和 ③ 共用的「裁切与拉直」；去色罩区域跟随画面时，自动片基、白平衡和色阶改按裁切以内读，颜色会变）。默认只裁选中的这张；whole_roll 为 true 时整卷一起裁。和本卷其他张的画面大小对照，改正找错的边。可用 undo 撤销，原文件不改。", properties: [
       "whole_roll": ["type": "boolean", "description": "整卷一起裁，默认 false"],
     ]),
     Tool(name: "set_copy_light", description: "设定这一卷翻拍时用的灯，和 App 里 ② 胶片一节的「翻拍灯」一样：rgb 是红、绿、蓝三色窄带灯，读数先去串色；white 是高显色白灯，反转片按相机的色彩矩阵读，白点按平场的空白帧（没有平场时按日光 D65），负片按传感器读数。只对从传感器读出的翻拍照片（无压缩 ARW）起作用，整卷一起切换，下一卷沿用。可用 undo 撤销。get_state 的 roll.copy_light 和 frame.camera_colour 说明现在怎么读。", properties: [
@@ -136,7 +136,7 @@ enum MCPTools {
     - 先用 get_state 和 preview 看当前结果，用 sample 在可能是中性灰的地方取点：中性灰在正片里 R、G、B 应接近，在负片里三个通道高于片基的密度之比应接近通道斜率之比。
     - 偏色先查片基（get_state 里的 film_base 和来源）；片基可疑时用 pick_film_base 点未曝光的片间，或 auto_film_base 回到自动。再用 pick_neutral 或 warmth / tint。晴天的阴影由蓝天照亮，本来就比阳光下蓝；阳光下的灰已经是灰、只有暗部偏蓝时，用 shadow_warmth，不要动整体的 warmth；暗部蓝里带紫（常见于远处雾气、只有蓝层曝了光的阴影）时配合 shadow_tint 往负（绿），阴影里有中性的东西时用 pick_shadow_neutral 一次定两个。色调曲线（set_curve）在转换之后按通道查表，从黑到白都受影响，只在上面这些做不到时用；用之前看 get_state 的 curves，有人调过的曲线（比如把一条通道整体抬高）常常就是整张偏色的原因，用 set_curve 不给 points 把它恢复成直线。白平衡和阴影都对了、只剩某一段亮度偏色（比如高光发黄）时，在那段亮度本来是灰的地方用 pick_curve_point（mode neutral），只动那个亮度附近。
     - 坐标是单张视图里画面的相对位置，0–1，左上为原点。
-    - 翻拍的照片四周带着片基、漏光或片夹时，用 auto_crop 裁到画面（whole_roll 整卷一起）。裁切只管构图，颜色不变：自动白平衡和色阶按画面范围（get_state 的 crop，新的翻拍是整张）读，去掉四边 5%，带着片边时只看片边以内；要它们避开漏光或片夹，请用户在 App 的 ② 里框选「去色罩区域」。
+    - 翻拍的照片四周带着片基、漏光或片夹时，用 auto_crop 裁到画面（whole_roll 整卷一起）。去色罩区域跟随画面时，自动片基、白平衡和色阶按裁切（get_state 的 grade_crop）以内读，去掉四边 5%，带着片边时只看片边以内，所以裁切会改颜色；0.26.25 以前裁切的画面仍按整张读，直到再动一次裁切或用户按「跟随画面」。要它们避开漏光或片夹，或颜色不随裁切变，请用户在 App 的 ② 里框选「去色罩区域」。
     - 地平线、水面拍斜了时可以用 auto_straighten 放平（找不到清楚的地平线时不改动）；有意倾斜的构图不要用。
     - 彩色负片的自动白平衡按画面里的灰像素配平（只在标定的中性附近找，所以草地、橙色的桥这类有颜色的东西不会被当成灰）；get_state 的 white_balance.auto_gray_pixels 说明找到没有。旧画面（older_frame）还是原来的自动，用 find_neutral 改成灰像素，再 preview 看。用 pick_neutral 自己挑点时避开云（常透着蓝天或带着雾）。
     - 每次调整都能在 App 里用 ⌘Z 撤销，也可以调用 undo。转换的工具不会扫描、删除或导出文件。
@@ -203,14 +203,16 @@ enum MCPTools {
       "analysis_region": f.adjustments.analysisRegion.map { r -> Any in
         ["x": round(r.x), "y": round(r.y), "width": round(r.width), "height": round(r.height),
          "note": "in the crop, 0-1 from its top left, unturned; the base estimate, white balance, levels and highlight reach read only here"]
-      } ?? "follows the crop: its outer 5% left out, and where the crop takes in the film's edge (rebate, sprocket holes, edge print) only the part inside it read",
+      } ?? (AppModel.readsWholePicture(f)
+        ? "follows the whole picture, not grade_crop: cropped before 0.26.25, its colours read as they were; the user's 跟随画面 key, or a new crop, makes it follow the crop"
+        : "follows grade_crop (the whole picture where there is none): its outer 5% left out, and where it takes in the film's edge (rebate, sprocket holes, edge print) only the part inside it read; changing the crop changes the colours"),
       "picked": ["film_base": s.base != nil, "neutral": s.neutralSample != nil]]
     if let angle = s.angle { g["straighten_degrees"] = angle }
     // The crop and straightening (裁切与拉直, ②'s and ③'s), within the extent above; colours do
     // not follow it.
     if let o = s.composition {
       g["grade_crop"] = ["x": round(o.x), "y": round(o.y), "width": round(o.width), "height": round(o.height),
-        "note": "the crop (裁切与拉直, one for ② and ③), 0-1 of the straightened picture before quarter turns and mirror; set by the user or auto_crop, it changes only what is shown and exported"]
+        "note": "the crop (裁切与拉直, one for ② and ③), 0-1 of the straightened picture before quarter turns and mirror; set by the user or auto_crop, it changes what is shown and exported, and what the base estimate, white balance and levels read while analysis_region follows it"]
     }
     if let path = f.sourcePath { g["file"] = URL(fileURLWithPath: path).lastPathComponent }
     return g
@@ -405,9 +407,11 @@ enum MCPTools {
       if let dpi = frame.scanDPI, AppModel.readsScan(frame) { framePart["scan_dpi"] = dpi }
       if let l = frame.levels { framePart["aligned_to_preview"] = ["used": l.usable, "fit": round(l.fit, 10000), "gain": rgb(l.gain)] }
       framePart.merge(geometry(frame)) { a, _ in a }
-      if s.analysisRegion == nil, let r = analysis.followed {
+      if s.analysisRegion == nil, let r = analysis.followedPart {
         framePart["analysis_region"] = ["x": round(r.x), "y": round(r.y), "width": round(r.width), "height": round(r.height),
-          "note": "follows the crop, which takes in the film's edge (rebate, sprocket holes, edge print): read only inside it, here; in the crop, 0-1 from its top left, unturned"]
+          "note": analysis.followed != nil
+            ? "follows the picture, which takes in the film's edge (rebate, sprocket holes, edge print): read only inside it, here; in the crop (the extent above), 0-1 from its top left, unturned"
+            : "follows grade_crop: read inside it less its outer 5%, here; in the crop (the extent above), 0-1 from its top left, unturned"]
       }
       if frame.sensorRead == true {
         framePart["read_from_sensor"] = true

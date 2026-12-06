@@ -226,7 +226,9 @@ extension ImagePipeline {
     let sides = abs(aspect - log(along / film)) <= abs(aspect - log(film / along)) ? [0, 1] : [2, 3]
     return ((film - across) / 2 / film, sides)
   }
-  func followedRegion(_ image: CGImage, settings: Adjustments) -> NormalRect? {
+  /// `wholeFilm` false, a crop made to the picture (裁切与拉直, `followedCrop`): the edge as found
+  /// only, no rebate taken as the format gives it.
+  func followedRegion(_ image: CGImage, settings: Adjustments, wholeFilm: Bool = true) -> NormalRect? {
     guard settings.inputIsNegative || settings.isSlide else { return nil }
     // The roll's copies are the picture alone: no edge in them to look for.
     guard settings.filmEdges != .picture else { return nil }
@@ -239,7 +241,7 @@ extension ImagePipeline {
     // Edge print, dark on the base, broke the even rebate an edge is found by, and the region kept
     // only 5% from the crop's sides, some of the print in it.
     var least = [0.05, 0.05, 0.05, 0.05]
-    if let rebate = Self.rebateShare(settings.filmFormat, width: image.width, height: image.height) {
+    if wholeFilm, let rebate = Self.rebateShare(settings.filmFormat, width: image.width, height: image.height) {
       for side in rebate.sides { least[side] = max(least[side], rebate.share + 0.015) }
     }
     let inset = depths.indices.map { i in max(least[i], (depths[i] ?? 0) + 0.015) }
