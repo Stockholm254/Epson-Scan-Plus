@@ -6005,20 +6005,24 @@ final class AppModel: ObservableObject {
       // Chosen on an older frame, either one also keeps the frame as light as 自动 from then on
       // (`Adjustments.balanceKeepsLightness`).
       let bare = !auto && asShotIsBare ? true : nil
+      // 原片 puts the whole section at zero (the user's word, 2026-12-05): the shadows' warmth and
+      // tint too. 自动 leaves those, which go on top of it.
+      let shadowsSet = s.shadowWarmth != nil || s.shadowTint != nil
       guard s.autoWhiteBalance != auto || s.neutralSample != nil || s.warmth != 0 || s.tint != 0 || s.slideContrast != nil
-        || s.autoNeutral == nil || s.bareAsShot != bare else { return }
+        || s.autoNeutral == nil || s.bareAsShot != bare || (!auto && shadowsSet) else { return }
       change("白平衡 · " + mode.rawValue) {
         $0.autoWhiteBalance = auto
         $0.bareAsShot = bare
         ($0.neutralSample, $0.neutralPicked) = (nil, nil)
         ($0.warmth, $0.tint, $0.slideContrast) = (0, 0, nil)
+        if !auto { ($0.shadowWarmth, $0.shadowTint) = (nil, nil) }
         if grays || $0.autoNeutral == nil { $0.autoNeutral = .pending }
       }
       status = grays && s.isSlide ? "白平衡：自动，按画面里接近灯光白的灰像素；找不到时是片子本来的颜色"
         : grays ? "白平衡：自动，按画面里的灰像素 · 冷暖、绿 / 洋红回到它定下的位置"
-        : balancesByCalibration ? "白平衡：标定预设记下的中性 · 冷暖、绿 / 洋红回到它定下的位置"
         : auto ? "白平衡：自动 · 冷暖、绿 / 洋红回到它定下的位置"
-        : settings.isSlide ? "白平衡：原片，片子本来的颜色" : "白平衡：原片，只除片基，不按画面配平，胶片和翻拍灯的偏色都留着"
+        : balancesByCalibration ? "白平衡：原片，标定预设记下的中性 · 这一栏都归零"
+        : settings.isSlide ? "白平衡：原片，片子本来的颜色 · 这一栏都归零" : "白平衡：原片，只除片基，不按画面配平，胶片和翻拍灯的偏色都留着 · 这一栏都归零"
       updateThumbnails()
     }
   }

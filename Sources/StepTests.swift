@@ -246,24 +246,26 @@ enum StepTests {
     edits.undo()
 
     // White balance as Lightroom's menu: 原片, 自动, 自定义; a grey picked or 冷暖 moved is 自定义,
-    // and 原片 or 自动 chosen sets 冷暖 and 绿 / 洋红 back to 0 and lets the grey go.
+    // and 原片 or 自动 chosen sets 冷暖 and 绿 / 洋红 back to 0 and lets the grey go; 原片 puts the
+    // whole section at zero, the shadows' warmth and tint too, which 自动 leaves.
     model.selectedID = ids[1]
     model.frames[1].adjustments = Adjustments()
     let wasAuto = model.balanceMode
-    model.change("冷暖") { $0.warmth = 0.3 }
+    model.change("冷暖") { $0.warmth = 0.3; ($0.shadowWarmth, $0.shadowTint) = (0.2, -0.1) }
     let movedIsCustom = model.balanceMode == .custom
     model.setBalanceMode(.asShot)
     let asShot = model.frames[1].adjustments, asShotMode = model.balanceMode
     model.setNeutral(RGB(r: 0.4, g: 0.5, b: 0.6))
     let pickedIsCustom = model.balanceMode == .custom
+    model.change("阴影冷暖") { $0.shadowWarmth = 0.15 }
     model.setBalanceMode(.auto)
     let auto = model.frames[1].adjustments
     model.setFilmBase(RGB(r: 0.8, g: 0.5, b: 0.3))
     // Without a calibration a colour negative's 原片 balances nothing: chosen, it is kept so.
     try check(wasAuto == .auto && movedIsCustom && !asShot.autoWhiteBalance && asShot.bareAsShot == true && asShot.warmth == 0
-      && asShotMode == .asShot && pickedIsCustom
+      && asShot.shadowWarmth == nil && asShot.shadowTint == nil && auto.shadowWarmth == 0.15 && asShotMode == .asShot && pickedIsCustom
       && auto.autoWhiteBalance && auto.neutralSample == nil && auto.warmth == 0 && auto.bareAsShot == nil && model.balanceMode == .auto,
-      "white balance as Lightroom's: 自动 by default, 冷暖 moved or a grey picked is 自定义, 原片 (the base alone out, without a calibration) and 自动 set it back; picking the base leaves it 自动")
+      "white balance as Lightroom's: 自动 by default, 冷暖 moved or a grey picked is 自定义, 原片 (the base alone out, without a calibration, the section all at zero, the shadows too) and 自动 set it back; picking the base leaves it 自动")
     edits.undo()
 
     // A tool of the other step takes the window there.
