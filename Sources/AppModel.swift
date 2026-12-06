@@ -2288,7 +2288,7 @@ final class AppModel: ObservableObject {
     if a.isMonochrome { fresh.setMonochrome(true) }
     switch part {
     case .balance:
-      r.autoWhiteBalance = fresh.autoWhiteBalance
+      (r.autoWhiteBalance, r.bareAsShot) = (fresh.autoWhiteBalance, nil)
       (r.warmth, r.tint, r.shadowWarmth, r.shadowTint) = (fresh.warmth, fresh.tint, nil, nil)
       (r.neutralSample, r.neutralPicked) = (nil, nil)
       // 自动 as a new frame's: the gray pixels', found again.
@@ -5934,10 +5934,9 @@ final class AppModel: ObservableObject {
     let q = (0..<3).map { (balance.values[$0] - reference.values[$0]) / span }
     return ((q[0] - q[2]) / 0.24, (q[0] + q[2] - 2 * q[1]) / 0.30)
   }
-  /// Whether 原片 is there to choose: a colour negative's is the calibrated neutral, and without one
-  /// it would balance nothing (`balanceUncalibrated`); a slide's, a black and white negative's or a
-  /// positive file's is the picture as it is.
-  var offersAsShot: Bool { balancesByCalibration || !Self.balancesLayers(settings) }
+  /// 原片 on a colour negative with no calibrated neutral in use: chosen there, it balances nothing
+  /// (`Adjustments.bareAsShot`); with one, it is that neutral.
+  var asShotIsBare: Bool { !balancesByCalibration && Self.balancesLayers(settings) }
   /// A colour negative: its three layers balanced by a neutral.
   static func balancesLayers(_ a: Adjustments) -> Bool { a.inputIsNegative && !a.isSlide && !a.isMonochrome }
   /// 原片 on a colour negative is the calibrated neutral. With none in use (no calibrated preset, or
@@ -5950,9 +5949,10 @@ final class AppModel: ObservableObject {
   /// How many frames it balanced so.
   @discardableResult func balanceUncalibrated() -> Int {
     guard conversionProfile.offsets == nil else { return 0 }
+    // Not one chosen so by hand (from 0.26.25, at the user's word): the base alone taken out.
     let asShot = frames.indices.filter { i in
       let a = frames[i].adjustments
-      return Self.balancesLayers(a) && !a.autoWhiteBalance && a.neutralSample == nil
+      return Self.balancesLayers(a) && !a.autoWhiteBalance && a.neutralSample == nil && a.bareAsShot != true
     }
     for i in asShot {
       frames[i].adjustments.autoWhiteBalance = true
@@ -5973,8 +5973,9 @@ final class AppModel: ObservableObject {
   }
   func setBalanceMode(_ chosen: BalanceMode) {
     guard selected != nil else { return }
-    // A colour negative without a calibrated neutral has no 原片 to balance it (`offersAsShot`).
-    let mode = chosen == .asShot && !offersAsShot ? .auto : chosen
+    // 原片 on a colour negative without a calibrated neutral balances nothing: kept as chosen
+    // (`Adjustments.bareAsShot`), not balanced as 自动 as one that came there otherwise is.
+    let mode = chosen
     switch mode {
     case .custom:
       let s = settings
@@ -6003,10 +6004,12 @@ final class AppModel: ObservableObject {
       let grays = auto && !s.isMonochrome && (s.inputIsNegative || s.isSlide)
       // Chosen on an older frame, either one also keeps the frame as light as 自动 from then on
       // (`Adjustments.balanceKeepsLightness`).
+      let bare = !auto && asShotIsBare ? true : nil
       guard s.autoWhiteBalance != auto || s.neutralSample != nil || s.warmth != 0 || s.tint != 0 || s.slideContrast != nil
-        || s.autoNeutral == nil else { return }
+        || s.autoNeutral == nil || s.bareAsShot != bare else { return }
       change("白平衡 · " + mode.rawValue) {
         $0.autoWhiteBalance = auto
+        $0.bareAsShot = bare
         ($0.neutralSample, $0.neutralPicked) = (nil, nil)
         ($0.warmth, $0.tint, $0.slideContrast) = (0, 0, nil)
         if grays || $0.autoNeutral == nil { $0.autoNeutral = .pending }
@@ -6015,7 +6018,7 @@ final class AppModel: ObservableObject {
         : grays ? "白平衡：自动，按画面里的灰像素 · 冷暖、绿 / 洋红回到它定下的位置"
         : balancesByCalibration ? "白平衡：标定预设记下的中性 · 冷暖、绿 / 洋红回到它定下的位置"
         : auto ? "白平衡：自动 · 冷暖、绿 / 洋红回到它定下的位置"
-        : settings.isSlide ? "白平衡：原片，片子本来的颜色" : "白平衡：原片，只除片基，不按画面配平"
+        : settings.isSlide ? "白平衡：原片，片子本来的颜色" : "白平衡：原片，只除片基，不按画面配平，胶片和翻拍灯的偏色都留着"
       updateThumbnails()
     }
   }
@@ -6026,6 +6029,7 @@ final class AppModel: ObservableObject {
       $0.neutralSample = color
       $0.neutralPicked = place
       $0.autoWhiteBalance = true
+      $0.bareAsShot = nil
       // Picked on an older frame: as light as 自动 from then on (`Adjustments.balanceKeepsLightness`).
       if $0.autoNeutral == nil { $0.autoNeutral = .pending }
     }

@@ -253,24 +253,32 @@ enum GrayPixelTests {
     model.frames[0].adjustments.autoNeutral = nil
     model.frames[1].adjustments.warmth = 0.2
     model.refresh()
-    let keptWhileCalibrated = model.frames.allSatisfy { !$0.adjustments.autoWhiteBalance } && model.offersAsShot
+    let keptWhileCalibrated = model.frames.allSatisfy { !$0.adjustments.autoWhiteBalance } && !model.asShotIsBare
     model.setUseCalibration(false)
     let switched = model.frames.allSatisfy { $0.adjustments.autoWhiteBalance && $0.adjustments.autoNeutral == .pending }
-      && model.frames[1].adjustments.warmth == 0.2 && model.status.contains("3 张原片改成自动") && !model.offersAsShot
+      && model.frames[1].adjustments.warmth == 0.2 && model.status.contains("3 张原片改成自动") && model.asShotIsBare
     edits.undo()
     let back = model.useCalibration && model.frames.allSatisfy { !$0.adjustments.autoWhiteBalance } && model.frames[0].adjustments.autoNeutral == nil
     try check(keptWhileCalibrated && switched && back,
       "with the calibration switched off, its 原片 frames are balanced as 自动 by their gray pixels, warmth kept, a frame from before too; ⌘Z puts them back")
-    // A roll with no calibration at all: a 原片 frame (an old roll opened) is balanced as 自动, and
-    // 原片 is not offered; chosen anyway, it is 自动.
+    // A roll with no calibration at all: a 原片 frame (an old roll opened) is balanced as 自动; 原片
+    // chosen in the menu takes the base alone out and stays so, until a grey is picked or ⌘Z.
     model.profile = plainFilm
     model.frames[2].adjustments.autoNeutral = nil
     model.refresh()
     let openedAsAuto = model.frames.allSatisfy { $0.adjustments.autoWhiteBalance } && model.frames[2].adjustments.autoNeutral == .pending
     model.selectedID = model.frames[2].id
     model.setBalanceMode(.asShot)
-    try check(openedAsAuto && !model.offersAsShot && model.frames[2].adjustments.autoWhiteBalance && model.balanceMode == .auto,
-      "without any calibration a frame set to 原片 is balanced as 自动, and 原片 is not offered; chosen anyway it is 自动")
+    model.refresh()
+    let bareKept = !model.frames[2].adjustments.autoWhiteBalance && model.frames[2].adjustments.bareAsShot == true
+      && model.balanceMode == .asShot && model.asShotIsBare && model.status.contains("只除片基")
+    model.setNeutral(RGB(r: 0.3, g: 0.2, b: 0.15))
+    let pickLeaves = model.frames[2].adjustments.bareAsShot == nil && model.frames[2].adjustments.autoWhiteBalance
+    edits.undo()
+    edits.undo()
+    let undoneToAuto = model.frames[2].adjustments.autoWhiteBalance && model.frames[2].adjustments.bareAsShot == nil
+    try check(openedAsAuto && bareKept && pickLeaves && undoneToAuto,
+      "without any calibration a frame set to 原片 (an old roll opened) is balanced as 自动; 原片 chosen in the menu balances nothing and stays so, a grey picked or ⌘Z leaves it")
 
     // 自定义 chosen on 自动: the grey the gray pixels found kept as one picked, so the colour stays as
     // it was (the same analysis) and the menu reads 自定义, ⌘Z back; with none found, the grey picker.

@@ -253,16 +253,17 @@ enum StepTests {
     model.change("冷暖") { $0.warmth = 0.3 }
     let movedIsCustom = model.balanceMode == .custom
     model.setBalanceMode(.asShot)
-    let asShot = model.frames[1].adjustments
+    let asShot = model.frames[1].adjustments, asShotMode = model.balanceMode
     model.setNeutral(RGB(r: 0.4, g: 0.5, b: 0.6))
     let pickedIsCustom = model.balanceMode == .custom
     model.setBalanceMode(.auto)
     let auto = model.frames[1].adjustments
     model.setFilmBase(RGB(r: 0.8, g: 0.5, b: 0.3))
-    // Without a calibration a colour negative's 原片 would balance nothing: chosen, it is 自动.
-    try check(wasAuto == .auto && movedIsCustom && asShot.autoWhiteBalance && asShot.warmth == 0 && pickedIsCustom
-      && auto.autoWhiteBalance && auto.neutralSample == nil && auto.warmth == 0 && model.balanceMode == .auto,
-      "white balance as Lightroom's: 自动 by default, 冷暖 moved or a grey picked is 自定义, 原片 (自动 without a calibration) and 自动 set it back; picking the base leaves it 自动")
+    // Without a calibration a colour negative's 原片 balances nothing: chosen, it is kept so.
+    try check(wasAuto == .auto && movedIsCustom && !asShot.autoWhiteBalance && asShot.bareAsShot == true && asShot.warmth == 0
+      && asShotMode == .asShot && pickedIsCustom
+      && auto.autoWhiteBalance && auto.neutralSample == nil && auto.warmth == 0 && auto.bareAsShot == nil && model.balanceMode == .auto,
+      "white balance as Lightroom's: 自动 by default, 冷暖 moved or a grey picked is 自定义, 原片 (the base alone out, without a calibration) and 自动 set it back; picking the base leaves it 自动")
     edits.undo()
 
     // A tool of the other step takes the window there.

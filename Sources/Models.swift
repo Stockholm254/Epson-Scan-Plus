@@ -444,6 +444,11 @@ struct RollPrint: Codable, Equatable {
 
 struct Adjustments: Codable, Equatable {
   var autoWhiteBalance = true
+  /// 原片 chosen by hand on a colour negative with no calibrated neutral in use: the film base
+  /// alone taken out, nothing balanced, the film's and the copy light's cast kept. Kept as chosen:
+  /// a 原片 that came some other way there (the calibration switched off, an old roll opened) is
+  /// balanced as 自动 (`AppModel.balanceUncalibrated`). Nil otherwise.
+  var bareAsShot: Bool? = nil
   var autoLevels = true
   /// How the automatic ends are found (`ImagePipeline.measure`). 2: the white by the frame's
   /// lightest luminance, so a blue sky's blue or a warm light's red past it no longer darkens the
@@ -1007,7 +1012,7 @@ extension Adjustments {
   /// `other`'s ③ 调色 settings in place of these, ② 去色罩's kept: the one list of what grading is.
   /// Every setting not named here is ②'s.
   mutating func takeGrading(from o: Adjustments) {
-    (autoWhiteBalance, neutralSample, neutralPicked) = (o.autoWhiteBalance, o.neutralSample, o.neutralPicked)
+    (autoWhiteBalance, neutralSample, neutralPicked, bareAsShot) = (o.autoWhiteBalance, o.neutralSample, o.neutralPicked, o.bareAsShot)
     // The same frame's own found neutral kept (a snapshot, a frame's own grading back); another's looked for anew.
     autoNeutral = o.autoNeutral == autoNeutral ? autoNeutral : Self.carried(o.autoNeutral)
     (warmth, tint, shadowWarmth, shadowTint) = (o.warmth, o.tint, o.shadowWarmth, o.shadowTint)
@@ -1101,7 +1106,7 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
   func take(_ a: inout Adjustments, from o: Adjustments) {
     switch self {
     case .whiteBalance:
-      (a.autoWhiteBalance, a.neutralSample, a.neutralPicked) = (o.autoWhiteBalance, o.neutralSample, o.neutralPicked)
+      (a.autoWhiteBalance, a.neutralSample, a.neutralPicked, a.bareAsShot) = (o.autoWhiteBalance, o.neutralSample, o.neutralPicked, o.bareAsShot)
       a.autoNeutral = o.autoNeutral == a.autoNeutral ? a.autoNeutral : Adjustments.carried(o.autoNeutral)
       (a.warmth, a.tint, a.slideContrast) = (o.warmth, o.tint, o.slideContrast)
     case .shadowColour: (a.shadowWarmth, a.shadowTint) = (o.shadowWarmth, o.shadowTint)

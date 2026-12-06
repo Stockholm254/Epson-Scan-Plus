@@ -762,6 +762,8 @@ enum MCPTools {
             // Set again on an older frame: as light as 自动 from then on.
             if b != a.autoWhiteBalance, a.autoNeutral == nil { a.autoNeutral = .pending }
             a.autoWhiteBalance = b
+            // Off on a colour negative: 原片 chosen, kept as it is with no calibrated neutral too.
+            a.bareAsShot = !b && AppModel.balancesLayers(a) ? true : nil
           }
           if let b = arguments["auto_levels"] as? Bool { a.autoLevels = b }
           if let angle { a.angle = abs(angle) < 0.005 ? nil : angle }
