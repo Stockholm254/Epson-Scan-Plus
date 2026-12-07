@@ -323,6 +323,8 @@ final class AppModel: ObservableObject {
   @Published var errorText: String?
   @Published var rendering = false
   @Published var detectingFrames = false
+  /// Tiles being stitched into one frame (`stitchSelection`).
+  @Published var stitching = false
   @Published var exporting = false
   /// The passes still to scan: one frame each, or the frames of a row scanned together.
   @Published var scanQueue = [[UUID]]()
@@ -865,7 +867,7 @@ final class AppModel: ObservableObject {
   var selected: FilmFrame? { selectedIndex.map { frames[$0] } }
   var settings: Adjustments { selected?.adjustments ?? Adjustments() }
   var isWorking: Bool {
-    scanner.busy || scanBatch.isActive || currentScan != nil || exporting || detectingFrames
+    scanner.busy || scanBatch.isActive || currentScan != nil || exporting || detectingFrames || stitching
   }
   var scanProgressLabel: String { scanBatch.label(frameProgress: scanner.progress) }
   var scanProgressFraction: Double { scanBatch.fraction(frameProgress: scanner.progress) }
@@ -2036,7 +2038,7 @@ final class AppModel: ObservableObject {
   /// roll's overview, its first picture (a camera's, an import's), becomes the next picture's, or
   /// none is shown with none left. Until 0.23.7, every picture deleted, the first stayed on the
   /// table and in 上一张, raw from the sensor and green. The files stay, and ⌘Z brings the frames back.
-  private func picturesGone(_ paths: Set<String>) {
+  func picturesGone(_ paths: Set<String>) {
     guard !paths.isEmpty else { return }
     let shown = Set(frames.compactMap(\.sourcePath))
     if let shot = lastCapture?.path, paths.contains(shot), !shown.contains(shot) { forgetLastShot() }
@@ -2817,8 +2819,10 @@ final class AppModel: ObservableObject {
   /// A slide under a white light, read in its camera's colour (`CameraColour.reading`): white at the
   /// light as the blank frame of its flat field `flatID` reads it, else at D65. Nil for a camera
   /// not in the table.
-  func cameraReading(for f: FilmFrame, flatID: String?) -> Crosstalk? {
+  func cameraReading(for f: FilmFrame, flatID asked: String?) -> Crosstalk? {
     guard let model = f.camera ?? CameraColour.model(of: originalCapture(f)) else { return nil }
+    // A stitched frame's white is its tiles' flat's, which it is already divided by.
+    let flatID = f.stitch.map { $0.flatID } ?? asked
     let profile = flatID.flatMap { id in id == Self.noFlat ? nil : rollFlats.first { $0.id == id } }
     if let profile, let white = CameraColour.white(cells: profile.cells) {
       return CameraColour.reading(model: model, white: white, whiteName: "平场「\(profile.name)」的灯光")
@@ -2960,7 +2964,10 @@ final class AppModel: ObservableObject {
   /// it was picked (the frame's middle when that is not known), the roll's base at the middle. Its
   /// edges are looked at again.
   /// A slide in its camera's colour takes its white from the flat: with another flat, another white.
-  func relight(_ i: Int, crosstalk given: Crosstalk?, flatID: String?) {
+  func relight(_ i: Int, crosstalk given: Crosstalk?, flatID asked: String?) {
+    // A stitched frame's tiles were divided by their flat field before they were put together: it
+    // takes none of its own (and no blank's grid spans it).
+    let flatID = frames[i].stitch == nil ? asked : nil
     let to = given?.camera != nil ? cameraReading(for: frames[i], flatID: flatID) ?? given : given
     let flatTo = resolvedFlat(flatID, crosstalk: to)
     let from = frames[i].crosstalk, flatFrom = frames[i].flatField

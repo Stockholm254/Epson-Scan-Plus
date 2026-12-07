@@ -2166,6 +2166,11 @@ struct ContentView: View {
                       // The frames chosen, all at once: what Lightroom's filmstrip does with several.
                       Button("导出所选的 \(chosen.count) 张…", systemImage: "square.and.arrow.up.on.square") { m.exportImages(m.selection) }
                         .disabled(m.isWorking)
+                      // Copies of one film shot as overlapping tiles, put together into one frame.
+                      if m.offersStitch(chosen) {
+                        Button("接片（\(chosen.count) 张接成一张）", systemImage: "rectangle.split.3x1") { m.stitchSelection() }
+                          .disabled(m.isWorking || m.stitchBlocked(chosen) != nil)
+                      }
                       Divider()
                       Button("顺时针旋转所选的 \(chosen.count) 张", systemImage: "rotate.right") { m.turnRoll(clockwise: true) }.disabled(m.isWorking)
                       Button("逆时针旋转所选的 \(chosen.count) 张", systemImage: "rotate.left") { m.turnRoll(clockwise: false) }.disabled(m.isWorking)

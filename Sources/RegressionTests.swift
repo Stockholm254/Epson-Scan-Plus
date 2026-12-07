@@ -42,6 +42,7 @@ enum RegressionTests {
     try ContactPageTests.run(folder: folder)
     try PresetTableTests.run(folder: folder)
     try PixelShiftTests.run(folder: folder)
+    try StitchTests.run(folder: folder)
     try CameraTests.run(folder: folder)
     try EdgeBaseTests.run(folder: folder)
     try PhotoInfoTests.run(folder: folder)

@@ -996,6 +996,8 @@ struct FilmFrame: Identifiable, Codable {
   /// Spots painted out with 修复 (heal or clone), repaired as the frame is read after its dust, in
   /// the order they were made; nil for none.
   var heals: [HealSpot]? = nil
+  /// Stitched from several copies of one film (接片), their files; nil for any other frame.
+  var stitch: StitchInfo? = nil
   var captureRect: NormalRect { scanRect ?? rect }
   var hasFullResolution: Bool {
     sourcePath != nil || (scanPath != nil && captureRect.contains(rect))

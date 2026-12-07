@@ -163,6 +163,12 @@ enum Sharpening {
   /// whose RAWs it counts; any other copy is one shot. Nil for scans and imported pictures.
   static func copyShots(_ frame: FilmFrame) -> Shots? {
     guard frame.sensorRead == true, let path = frame.sourcePath else { return nil }
+    // A stitched frame is as many shots a point as its tiles.
+    if let tile = frame.stitchTiles.first {
+      var t = frame
+      (t.stitch, t.sourcePath) = (nil, tile.path)
+      return copyShots(t)
+    }
     shotsLock.lock()
     defer { shotsLock.unlock() }
     if let known = shotsRead[path] { return known }

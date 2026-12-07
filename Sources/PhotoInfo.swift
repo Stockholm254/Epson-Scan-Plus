@@ -14,6 +14,12 @@ enum PhotoInfo {
   /// The file that holds the frame's EXIF: for a camera RAW decoded into the roll's Decoded folder,
   /// the RAW of the same name beside it in Captures; otherwise the picture's own file or its scan.
   static func file(for frame: FilmFrame) -> URL? {
+    // A stitched frame's camera, lens and exposure are its first tile's.
+    if let tile = frame.stitchTiles.first {
+      var t = frame
+      (t.stitch, t.sourcePath) = (nil, tile.path)
+      return file(for: t)
+    }
     if let path = frame.sourcePath {
       let url = URL(fileURLWithPath: path)
       let folder = url.deletingLastPathComponent()

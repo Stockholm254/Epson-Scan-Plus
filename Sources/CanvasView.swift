@@ -1686,6 +1686,7 @@ final class FilmCanvasView: NSView {
           [weak model] in model?.setSelectionEnabled(!ticked)
         })
         menu.addItem(Self.marksItem(model, frame: nil, enabled: free))
+        if model.offersStitch(chosen) { menu.addItem(Self.stitchItem(model, chosen, enabled: free)) }
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem("删除所选的 \(n) 张", symbol: "trash", enabled: free) { [weak model] in
           guard let model else { return }
@@ -1708,6 +1709,7 @@ final class FilmCanvasView: NSView {
         guard let model else { return }
         model.exportImages(model.selection)
       })
+      if model.offersStitch(chosen) { menu.addItem(Self.stitchItem(model, chosen, enabled: free)) }
       menu.addItem(.separator())
       menu.addItem(ActionMenuItem("顺时针旋转所选的 \(n) 张", symbol: "rotate.right", enabled: free) { [weak model] in model?.turnRoll(clockwise: true) })
       menu.addItem(ActionMenuItem("逆时针旋转所选的 \(n) 张", symbol: "rotate.left", enabled: free) { [weak model] in model?.turnRoll(clockwise: false) })
@@ -1738,6 +1740,12 @@ final class FilmCanvasView: NSView {
       menu.addItem(ActionMenuItem("删除这张", symbol: "trash", enabled: free) { [weak model] in model?.remove(frame.id) })
     }
     return menu
+  }
+  /// 接片 for the frames chosen: copies of one film shot as overlapping tiles, put together.
+  static func stitchItem(_ model: AppModel, _ chosen: [FilmFrame], enabled: Bool) -> NSMenuItem {
+    ActionMenuItem("接片（\(chosen.count) 张接成一张）", symbol: "rectangle.split.3x1", enabled: enabled && model.stitchBlocked(chosen) == nil) {
+      [weak model] in model?.stitchSelection()
+    }
   }
   /// Lightroom's marks from the picture's menu: on the frames chosen together (`frame` nil), or on
   /// `frame` alone, shown first; and the roll's frames of a mark chosen together.
