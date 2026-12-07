@@ -325,6 +325,8 @@ final class AppModel: ObservableObject {
   @Published var detectingFrames = false
   /// Tiles being stitched into one frame (`stitchSelection`).
   @Published var stitching = false
+  /// 接片's guide, when it is up (`requestStitch`, `showStitchGuide`).
+  @Published var stitchGuide: StitchGuideShowing?
   @Published var exporting = false
   /// The passes still to scan: one frame each, or the frames of a row scanned together.
   @Published var scanQueue = [[UUID]]()

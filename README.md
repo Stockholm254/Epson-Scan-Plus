@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <b>0.26.25</b> · macOS 26 · Apple 芯片 · 全部在本机处理
+  <b>0.27.0</b> · macOS 26 · Apple 芯片 · 全部在本机处理
 </p>
 
 <p align="center">
@@ -53,7 +53,7 @@
 </tr>
 <tr>
 <td valign="top"><img src="doc/images/capture.jpg" width="100%" alt="① 采集：V850 的设置和等着预览的灯箱"><br><b>① V850 扫描</b>：片夹放好后先扫一张 48-bit 线性整幅预览，自动识别 135 和 120 的画面，按行合并扫描，扫完自动导出正片。</td>
-<td valign="top"><img src="doc/images/copy-table.jpg" width="100%" alt="翻拍卷的灯箱"><br><b>① A7R IV 翻拍</b>：直连相机的 PTP，支持 4 张或 16 张像素位移。翻拍的卷按画幅排在灯箱上，先去串色、再除以平场。</td>
+<td valign="top"><img src="doc/images/copy-table.jpg" width="100%" alt="翻拍卷的灯箱"><br><b>① A7R IV 翻拍</b>：直连相机的 PTP，支持 4 张或 16 张像素位移；比一次翻拍大的 120 可以一排分几张拍，再接成一张。翻拍的卷按画幅排在灯箱上，先去串色、再除以平场。</td>
 </tr>
 <tr>
 <td valign="top"><img src="doc/images/capture-camera.jpg" width="100%" alt="① 采集：A7R IV 等着实时取景"><br><b>① A7R IV 等着实时取景</b>：照着作者的翻拍架做的 3D：带刻度的立柱、三维调平云台上镜头朝下的相机；光从片夹底下透上来，只有片窗亮着。</td>

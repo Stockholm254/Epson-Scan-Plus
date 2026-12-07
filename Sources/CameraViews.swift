@@ -655,6 +655,15 @@ struct CameraPanel: View {
       Text("张数在取景区下方左边选" + (camera.shiftDirect ? "" : "（取景停十来秒）"))
         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Divider()
+      // Before the tiles are shot: how, in the guide.
+      HStack {
+        Text("接片").font(.system(size: 12, weight: .medium))
+        Spacer()
+        Button("怎么拍…") { m.showStitchGuide() }.font(.system(size: 11))
+      }
+      Text("比一次翻拍大的底片（120 的长边）分几张拍，在胶片条上选中，右键接成一张")
+        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      Divider()
       HStack {
         Text("去串色校准").font(.system(size: 12, weight: .medium))
         Spacer()

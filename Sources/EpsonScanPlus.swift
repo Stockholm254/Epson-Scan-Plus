@@ -68,6 +68,7 @@ struct EpsonScanPlusApp: App {
       // No help book: the Help menu holds the keys.
       CommandGroup(replacing: .help) {
         Button("键盘快捷键") { model.showShortcuts = true }.keyboardShortcut("/")
+        Button("接片怎么拍") { model.showStitchGuide() }
       }
       CommandGroup(after: .appInfo) {
         Button("检查更新…") {
@@ -151,6 +152,10 @@ struct EpsonScanPlusApp: App {
         Button("在去漏光里打开") { if let id = model.selectedID { model.openInLeak(id) } }
           .keyboardShortcut("l", modifiers: [.command, .option]).disabled(model.selected == nil || !model.onRollModule)
         Toggle("整卷一起转", isOn: $model.syncOrientation)
+        // The frames chosen as tiles of one film, put together; the guide, saying why, where they
+        // cannot be, and the first time.
+        Button(model.multiSelected ? "接片（所选的 \(model.selection.count) 张）…" : "接片…") { model.requestStitch() }
+          .disabled(model.frames.isEmpty || !model.onRollModule || model.isWorking)
         Divider()
         // Lightroom's: one frame's settings given to others, chosen now or later.
         Button("拷贝调整") { model.copySettings() }.keyboardShortcut("c", modifiers: [.command, .shift])

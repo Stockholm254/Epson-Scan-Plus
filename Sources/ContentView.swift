@@ -304,6 +304,7 @@ struct ContentView: View {
     .sheet(isPresented: Binding(get: { m.lightWizard != nil }, set: { if !$0 { m.cancelLightWizard() } })) { LightWizardSheet(m: m, camera: m.camera) }
     .sheet(isPresented: $m.showUpdates) { UpdateSheet(m: m, updater: m.updater) }
     .sheet(isPresented: $m.showShortcuts) { ShortcutsSheet() }
+    .sheet(item: $m.stitchGuide) { StitchGuideSheet(m: m, showing: $0) }
     .sheet(isPresented: $m.choosingPaste) { PasteSheet(m: m) }
     .sheet(isPresented: $m.choosingSync) { PasteSheet(m: m, purpose: .sync) }
     .sheet(isPresented: $m.savingGradingPreset) { PasteSheet(m: m, purpose: .preset) }
@@ -2168,8 +2169,8 @@ struct ContentView: View {
                         .disabled(m.isWorking)
                       // Copies of one film shot as overlapping tiles, put together into one frame.
                       if m.offersStitch(chosen) {
-                        Button("接片（\(chosen.count) 张接成一张）", systemImage: "rectangle.split.3x1") { m.stitchSelection() }
-                          .disabled(m.isWorking || m.stitchBlocked(chosen) != nil)
+                        Button("接片（\(chosen.count) 张接成一张）", systemImage: "rectangle.split.3x1") { m.requestStitch() }
+                          .disabled(m.isWorking)
                       }
                       Divider()
                       Button("顺时针旋转所选的 \(chosen.count) 张", systemImage: "rotate.right") { m.turnRoll(clockwise: true) }.disabled(m.isWorking)

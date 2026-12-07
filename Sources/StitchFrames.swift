@@ -43,6 +43,28 @@ extension AppModel {
     return nil
   }
 
+  /// 接片 asked for from a menu: the guide in its place, saying why, when the frames chosen cannot
+  /// be stitched; the guide first, its 接片 key going on, the first time; else stitched at once.
+  func requestStitch() {
+    guard !isWorking else { return }
+    let chosen = selection
+    if let why = stitchBlocked(chosen) {
+      stitchGuide = StitchGuideShowing(problem: why)
+    } else if !preferences.stitchGuideSeen {
+      stitchGuide = StitchGuideShowing(tiles: chosen.count)
+    } else {
+      stitchSelection()
+    }
+  }
+  /// The guide alone (the Help menu, ① 采集).
+  func showStitchGuide() { stitchGuide = StitchGuideShowing() }
+  /// The guide's 接片 key: put away, not shown before 接片 again, the frames chosen stitched.
+  func stitchFromGuide() {
+    preferences.stitchGuideSeen = true
+    stitchGuide = nil
+    stitchSelection()
+  }
+
   /// The frames chosen, in the roll's order (which is the order shot), stitched into one frame in
   /// place of them: an edit ⌘Z undoes; the tiles' files stay in the roll's folder. The work goes on
   /// off the main thread, the status saying how far it is.

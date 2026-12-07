@@ -1741,10 +1741,12 @@ final class FilmCanvasView: NSView {
     }
     return menu
   }
-  /// 接片 for the frames chosen: copies of one film shot as overlapping tiles, put together.
+  /// 接片 for the frames chosen: copies of one film shot as overlapping tiles, put together (the
+  /// guide first the first time, `AppModel.requestStitch`).
   static func stitchItem(_ model: AppModel, _ chosen: [FilmFrame], enabled: Bool) -> NSMenuItem {
-    ActionMenuItem("接片（\(chosen.count) 张接成一张）", symbol: "rectangle.split.3x1", enabled: enabled && model.stitchBlocked(chosen) == nil) {
-      [weak model] in model?.stitchSelection()
+    // Chosen when they cannot be stitched, the guide says why instead of a key that does nothing.
+    ActionMenuItem("接片（\(chosen.count) 张接成一张）", symbol: "rectangle.split.3x1", enabled: enabled) {
+      [weak model] in model?.requestStitch()
     }
   }
   /// Lightroom's marks from the picture's menu: on the frames chosen together (`frame` nil), or on

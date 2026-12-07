@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 /// 接片 without a camera: tiles cut from a known scene as a copy stand would shoot them (the film
 /// moved by fractions of a pixel, turned a little, seen through a lens with some barrel, the copy
@@ -286,7 +287,16 @@ enum StitchTests {
     let readingOf = model.frames[0].crosstalk
     try check(mixed?.contains("大小不同") == true && model.offersStitch(model.selection) && model.stitchBlocked(model.selection) == nil && readingOf != nil,
       "copies of one size can be stitched; one of another size among them is told: \(mixed ?? "-")")
-    model.stitchSelection()
+    // The first time, 接片 shows the guide and waits for its key; one frame alone shows it saying why.
+    model.requestStitch()
+    let firstAsk = model.stitchGuide
+    try check(firstAsk?.tiles == 3 && firstAsk?.problem == nil && !model.stitching,
+      "the first 接片 shows the guide first, with a key to stitch the three, and does not start yet")
+    let shown = NSHostingView(rootView: StitchGuideSheet(m: model, showing: firstAsk ?? StitchGuideShowing()))
+    shown.layoutSubtreeIfNeeded()
+    try check(shown.fittingSize.width >= 760 && shown.fittingSize.height > 300 && shown.fittingSize.height < 900,
+      "the guide lays out: \(Int(shown.fittingSize.width))×\(Int(shown.fittingSize.height))")
+    model.stitchFromGuide()
     let busy = model.isWorking
     for _ in 0..<600 where model.stitching { settle() }
     let made = model.frames.first
@@ -301,5 +311,25 @@ enum StitchTests {
     edits.undo()
     try check(model.frames.count == 4 && model.frames.map(\.id) == ids && FileManager.default.fileExists(atPath: rollDecoded.appendingPathComponent("DSC00002.tif").path),
       "⌘Z brings the three tiles back as they were; their files never left")
+    try check(model.preferences.stitchGuideSeen && model.stitchGuide == nil, "the guide's key puts it away and it is not asked again")
+    model.selectedID = ids[0]
+    model.alsoSelected = []
+    model.requestStitch()
+    try check(model.stitchGuide?.problem?.contains("至少两张") == true && !model.stitching,
+      "接片 from the menu with one frame chosen shows the guide saying why: \(model.stitchGuide?.problem ?? "-")")
+    model.stitchGuide = nil
+    model.alsoSelected = Set(ids[1...2])
+    model.requestStitch()
+    let atOnce = model.stitching && model.stitchGuide == nil
+    for _ in 0..<600 where model.stitching { settle() }
+    try check(atOnce && model.frames.count == 2 && model.frames.first?.sourcePath?.hasSuffix("Stitch-002.tif") == true,
+      "once the guide has been gone through, 接片 stitches at once")
+
+    // The guide's table: a third of each shot over the last, at about 0.6.
+    let plan = StitchGuide.rows.map { "\($0.name) \($0.shots) \(Int($0.step.rounded()))" }
+    try check(plan == ["6×4.5 2 6", "6×6 2 20", "6×7 3 17", "6×9 3 24", "6×12 4 25", "6×17 6 26"]
+      && StitchGuide.rows.allSatisfy { $0.shots == 1 || ($0.overlap >= 1.0 / 3 - 1e-9 && $0.overlap < 0.9) }
+      && !StitchGuide.rows[0].worthIt && StitchGuide.rows[1...].allSatisfy(\.worthIt) && abs(StitchGuide.fieldMM - 40) < 1e-9,
+      "the guide's shots and steps for each format: \(plan.joined(separator: ", "))")
   }
 }
