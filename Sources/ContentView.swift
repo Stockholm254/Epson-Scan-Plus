@@ -2126,7 +2126,11 @@ struct ContentView: View {
                 }
                 // Repaired in 去漏光: ③ grades the repaired picture.
                 .overlay(alignment: .topLeading) {
-                  if panelsAt.page != .capture, f.adjustments.leakFix != nil { LeakRepairMark().padding(3) }
+                  if f.tile != nil {
+                    let row = m.tileRow(f)
+                    TileBadge(index: (row.firstIndex { $0.id == f.id } ?? 0) + 1, count: row.count).padding(3)
+                  }
+                  else if panelsAt.page != .capture, f.adjustments.leakFix != nil { LeakRepairMark().padding(3) }
                   else if panelsAt.page != .capture, m.leakJobs[f.id] != nil { LeakRepairMark(applied: false).padding(3) }
                 }
                 .accessibilityValue(f.enabled ? "已勾选" : "未勾选")
@@ -2205,6 +2209,12 @@ struct ContentView: View {
                         m.setEnabled(f.id, enabled: !f.enabled)
                       }.disabled(m.isWorking)
                       marksMenu(f)
+                      // One of a row 接片拍 shot: the row put together.
+                      let row = m.tileRow(f)
+                      if row.count >= 2 {
+                        Button("接片（这一格分拍的 \(row.count) 张）", systemImage: "rectangle.split.3x1") { m.stitchRow(of: f.id) }
+                          .disabled(m.isWorking)
+                      }
                       // 去漏光 as far as this frame has gone: its repair in ③, a job not taken there yet, or none.
                       if f.adjustments.leakFix != nil {
                         Button("在去漏光里改修复", systemImage: "wand.and.rays") { m.openInLeak(f.id) }.disabled(m.isWorking)

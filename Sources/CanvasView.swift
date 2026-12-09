@@ -1697,6 +1697,7 @@ final class FilmCanvasView: NSView {
           model?.setEnabled(frame.id, enabled: !frame.enabled)
         })
         menu.addItem(Self.marksItem(model, frame: frame, enabled: free))
+        if let row = Self.rowItem(model, frame, enabled: free) { menu.addItem(row) }
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem("删除这张", symbol: "trash", enabled: free) { [weak model] in model?.remove(frame.id) })
       }
@@ -1732,6 +1733,7 @@ final class FilmCanvasView: NSView {
       if model.exportStamps[frame.id] != nil {
         menu.addItem(ActionMenuItem("在 Finder 中显示导出的文件", symbol: "folder") { [weak model] in model?.revealExport(frame) })
       }
+      if let row = Self.rowItem(model, frame, enabled: free) { menu.addItem(row) }
       menu.addItem(.separator())
       menu.addItem(ActionMenuItem(frame.enabled ? "取消勾选" : "勾选", symbol: frame.enabled ? "circle" : "checkmark.circle", enabled: free) { [weak model] in
         model?.setEnabled(frame.id, enabled: !frame.enabled)
@@ -1740,6 +1742,14 @@ final class FilmCanvasView: NSView {
       menu.addItem(ActionMenuItem("删除这张", symbol: "trash", enabled: free) { [weak model] in model?.remove(frame.id) })
     }
     return menu
+  }
+  /// 接片 from one tile of a row 接片拍 shot: the whole row.
+  static func rowItem(_ model: AppModel, _ frame: FilmFrame, enabled: Bool) -> NSMenuItem? {
+    let row = model.tileRow(frame)
+    guard row.count >= 2 else { return nil }
+    return ActionMenuItem("接片（这一格分拍的 \(row.count) 张）", symbol: "rectangle.split.3x1", enabled: enabled) {
+      [weak model] in model?.stitchRow(of: frame.id)
+    }
   }
   /// 接片 for the frames chosen: copies of one film shot as overlapping tiles, put together (the
   /// guide first the first time, `AppModel.requestStitch`).

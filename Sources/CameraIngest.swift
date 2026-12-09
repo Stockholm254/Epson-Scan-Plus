@@ -251,8 +251,11 @@ extension AppModel {
         physicalMM = CGSize(width: Double(info.width) / dpi * 25.4, height: Double(info.height) / dpi * 25.4)
       }
     }
+    // One of a row of tiles of one film, while 接片拍 is on.
+    f.tile = tileMarkForNext(sensor: sensor)
     frames.append(f)
     selectedID = f.id
+    if tileShoot != nil { tookTile(f) }
     let flatNote = flatProfile(of: f).map { " · 平场「\($0.name)」" } ?? ""
     status = "第 \(f.name) 张已入库：\(original.lastPathComponent)" + flatNote
     toast("第 \(f.name) 张已入库" + flatNote)

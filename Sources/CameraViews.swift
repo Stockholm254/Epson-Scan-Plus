@@ -69,12 +69,28 @@ struct CameraStage: View {
           }
           Group {
             if Liquid.available {
-              LiquidGroup(spacing: 14) { controls }.padding(.horizontal, 12).padding(.bottom, 12)
+              LiquidGroup(spacing: 14) {
+                VStack(spacing: 10) {
+                  if m.tileShoot != nil {
+                    tiles.padding(.horizontal, 14).padding(.vertical, 8)
+                      .liquid(RoundedRectangle(cornerRadius: 18), LiquidStyle(tint: scheme == .light ? .white.opacity(0.25) : .black.opacity(0.22)), id: "tiles", in: glass) { $0 }
+                      .transition(.opacity)
+                  }
+                  controls
+                }
+              }.padding(.horizontal, 12).padding(.bottom, 12)
             } else {
-              controls.padding(.horizontal, 12).padding(.vertical, 10).glassPane(radius: CameraStage.corner - 12)
+              VStack(spacing: 8) {
+                if m.tileShoot != nil {
+                  tiles
+                  Divider()
+                }
+                controls
+              }.padding(.horizontal, 12).padding(.vertical, 10).glassPane(radius: CameraStage.corner - 12)
                 .padding(.horizontal, 12).padding(.bottom, 12)
             }
           }.onHeightChange { bottomBar = $0 }
+          .animation(Liquid.flow, value: m.tileShoot == nil)
         }.animation(.spring(response: 0.35, dampingFraction: 0.8), value: m.captureToast)
       }
     }.background(CameraKeyCatcher { press($0) })
@@ -88,7 +104,7 @@ struct CameraStage: View {
       camera.autofocus()
     case .shoot:
       guard camera.connected && !camera.awaitingPicture else { return false }
-      camera.shoot()
+      m.pressShutter()
     }
     return true
   }
@@ -160,6 +176,12 @@ struct CameraStage: View {
               .frame(width: b.width * fit.width, height: b.height * fit.width).position(at)
           }
         }
+        // 接片拍: where the last tile lies now, the part shared tinted.
+        .overlay {
+          if camera.magnification == 0, let t = m.tileShoot, t.shot > 0, !t.done, !camera.awaitingPicture {
+            TileOverlapMarks(follow: m.tileFollow, last: t.shot)
+          }
+        }
         .contentShape(Rectangle())
         .gesture(SpatialTapGesture().onEnded { tap in
           guard camera.magnification == 0 else { return }
@@ -190,6 +212,8 @@ struct CameraStage: View {
     let k = min((box.width - 24) / max(1, size.width), (box.height - 24) / max(1, size.height))
     return CGSize(width: size.width * k, height: size.height * k)
   }
+  /// 接片拍's bar (`TileShootBar`), over the controls while it is on.
+  var tiles: some View { TileShootBar(m: m, camera: camera, follow: m.tileFollow) }
   /// Focusing on one row, pixel shift on the next, and beside both AF and the shutter release, two
   /// round keys of one size, as on a camera's back. With SwiftUI's glass each group is a drop of its
   /// own, the pixel-shift files counted in beads of glass, and each note of a picture filed rising
@@ -239,7 +263,7 @@ struct CameraStage: View {
               Text("位移 4").tag(4)
               Text("位移 16").tag(16)
             }.pickerStyle(.segmented).labelsHidden().frame(width: 190)
-              .disabled(camera.shiftSwitching != nil || camera.awaitingPicture || !m.pendingShift.isEmpty)
+              .disabled(camera.shiftSwitching != nil || camera.awaitingPicture || !m.pendingShift.isEmpty || (m.tileShoot?.shot ?? 0) > 0)
               .help((camera.shiftDirect ? "选了就由 App 把相机设好：打开或关上像素位移，张数 4 或 16，连着时直接改，取景不停；" : "选了就由 App 把相机设好：打开或关上像素位移，张数 4 或 16。Sony 的 SDK 改不了这一项，App 先断开它，用相机自己的 PTP 设好再连上，取景停十来秒；") + "没连着时，连接时设。连接时这里先跟着相机现在的设置。间隔在相机菜单里选最短。一次快门收到的一组合成一张：4 张时每个点的红、绿、蓝都是实测的，没有去马赛克的假色；16 张再加上半像素的位移，合成长宽各两倍的画面（A7R IV 约 2.45 亿像素，每组约 2 GB 原片加 1.5 GB 合成图）")
             if m.pixelShiftCount == 16 {
               Toggle("超采样", isOn: $m.shiftSupersample).toggleStyle(.checkbox).font(.system(size: 11))
@@ -252,6 +276,15 @@ struct CameraStage: View {
             }
           }
           if liquid { drop(shifting) } else { shifting }
+          // A film larger than one copy, shot as a row of tiles one at a time.
+          Button {
+            withAnimation(Liquid.flow) { m.tileShoot == nil ? m.startTileShoot() : m.endTileShoot() }
+          } label: {
+            Label("接片拍", systemImage: "rectangle.split.3x1").lineLimit(1).fixedSize()
+          }.glassAction(on: m.tileShoot != nil).liquidName("tile-key", in: glass)
+            .help(m.tileShoot == nil
+              ? "接片拍：比一次翻拍大的底片（120 的长边）一张张带着拍。取景上标出和上一张重叠的部分，说该往哪挪、挪够没有；焦点一直锁着，像素位移不变；拍完一格接成一张"
+              : "结束接片拍：拍好的几张留着，以后在胶片条上右键接")
           Spacer()
         }
       }
@@ -262,7 +295,7 @@ struct CameraStage: View {
         Text("对焦 · 空格").font(.system(size: 10)).foregroundStyle(.secondary).fixedSize().accessibilityHidden(true)
       }
       VStack(spacing: 4) {
-        ShutterKey(enabled: camera.connected && !camera.awaitingPicture, busy: camera.awaitingPicture, shots: camera.shots) { camera.shoot() }
+        ShutterKey(enabled: camera.connected && !camera.awaitingPicture, busy: camera.awaitingPicture, shots: camera.shots) { m.pressShutter() }
           .help(camera.awaitingPicture ? "上一张还在写入和传输，到了再拍" : "拍摄（回车）：只拍不对焦，对焦请按 AF（空格）")
           .overlay(alignment: .topTrailing) {
             if liquid, let toast = m.captureToast {
@@ -655,13 +688,15 @@ struct CameraPanel: View {
       Text("张数在取景区下方左边选" + (camera.shiftDirect ? "" : "（取景停十来秒）"))
         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Divider()
-      // Before the tiles are shot: how, in the guide.
+      // 接片拍 started from here as from the key under the live view; how, in the guide.
       HStack {
         Text("接片").font(.system(size: 12, weight: .medium))
         Spacer()
         Button("怎么拍…") { m.showStitchGuide() }.font(.system(size: 11))
+        Button(m.tileShoot == nil ? "开始接片拍" : "结束接片拍") { m.tileShoot == nil ? m.startTileShoot() : m.endTileShoot() }
+          .font(.system(size: 11))
       }
-      Text("比一次翻拍大的底片（120 的长边）分几张拍，在胶片条上选中，右键接成一张")
+      Text("比一次翻拍大的底片（120 的长边）分几张拍：「接片拍」一张张带着拍，取景上标出和上一张的重叠，拍完一格接成一张")
         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Divider()
       HStack {
