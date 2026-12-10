@@ -327,6 +327,19 @@ final class AppModel: ObservableObject {
   @Published var stitching = false
   /// 接片's guide, when it is up (`requestStitch`, `showStitchGuide`).
   @Published var stitchGuide: StitchGuideShowing?
+  /// Rows of tiles asked to be stitched while another was: each in turn after it.
+  var stitchesWaiting = [[UUID]]()
+  /// 接片拍 in ①, while it is on (`TileShoot`).
+  @Published var tileShoot: TileShoot?
+  /// The live view against the last tile (`TileFollower`); each tile as the live view showed it
+  /// when it was shot, small and grey, to follow the film from, and the presses whose pictures
+  /// have not come yet; the live frames being read.
+  let tileFollow = TileFollower()
+  var tileGreys = [UUID: TileMatch.Grey]()
+  var tilePressed = [TileMatch.Grey?]()
+  var tileFollowing: AnyCancellable?
+  var tileReading = false
+  var tileWaiting: CGImage?
   @Published var exporting = false
   /// The passes still to scan: one frame each, or the frames of a row scanned together.
   @Published var scanQueue = [[UUID]]()
@@ -2012,6 +2025,7 @@ final class AppModel: ObservableObject {
     if Self.numberedInOrder(frames) { Self.renumber(&frames) }
     if let shown = selectedID, ids.contains(shown) { selectedID = frames.isEmpty ? nil : frames[min(first, frames.count - 1)].id }
     status = "已删除 \(count) 张画面 · ⌘Z 撤销"
+    pruneTiles()
     updateRollBase()
     updateRollSlopes()
     refresh()
@@ -2030,6 +2044,7 @@ final class AppModel: ObservableObject {
     // numbers of their places in the holder.
     if Self.numberedInOrder(frames) { Self.renumber(&frames) }
     if selectedID == id { selectedID = frames.isEmpty ? nil : frames[min(i, frames.count - 1)].id }
+    pruneTiles()
     updateRollBase()
     updateRollSlopes()
     refresh()

@@ -154,7 +154,8 @@ struct EpsonScanPlusApp: App {
         Toggle("整卷一起转", isOn: $model.syncOrientation)
         // The frames chosen as tiles of one film, put together; the guide, saying why, where they
         // cannot be, and the first time.
-        Button(model.multiSelected ? "接片（所选的 \(model.selection.count) 张）…" : "接片…") { model.requestStitch() }
+        Button(model.multiSelected ? "接片（所选的 \(model.selection.count) 张）…"
+          : model.stitchChoice.count > 1 ? "接片（这一格分拍的 \(model.stitchChoice.count) 张）…" : "接片…") { model.requestStitch() }
           .disabled(model.frames.isEmpty || !model.onRollModule || model.isWorking)
         Divider()
         // Lightroom's: one frame's settings given to others, chosen now or later.

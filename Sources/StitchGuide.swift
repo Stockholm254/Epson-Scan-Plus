@@ -42,20 +42,31 @@ enum StitchGuide {
   ]
   /// The row of a roll's format, else 6×7's as the example.
   static func row(for format: FilmFormat) -> Row { rows.first { $0.format == format } ?? rows[2] }
+  /// How many 接片拍 plans for a roll's format: its row's, three for 120 of no length given, two
+  /// for anything else.
+  static func shots(for format: FilmFormat) -> Int {
+    if let row = rows.first(where: { $0.format == format }) { return max(2, row.shots) }
+    return format == .medium ? 3 : 2
+  }
   static func mm(_ v: Double) -> String { "\(Int(v.rounded())) mm" }
 
   /// How to shoot them, one step a line.
   static let shooting = [
-    "相机和灯固定，只挪底片。相机的长边横跨底片：120 的 60 mm 片宽对相机的 36 mm，约 0.6 倍。对好焦以后锁住，对焦和光圈都不再动。",
-    "这几张的曝光、像素位移（单张 / 位移 4 / 位移 16）和去串色都一样；平场用同一张空白帧（拿走底片只拍灯）。",
-    "从画面的一头拍起，每拍一张，把底片往同一个方向挪一段，和上一张重叠三分之一左右（至少十分之一）；上下别错开，不超过画面高的八分之一。只能接成一排：4×5 这种要横竖都分的还接不了。",
+    "相机和灯都不动，只挪底片。相机的长边横跨 120 的片宽：60 mm 对 36 mm，约 0.6 倍。",
+    "在 ① 按「接片拍」，App 一张张带着拍：取景上标出和上一张重叠的部分，说重叠了多少、该往哪挪；焦点一直锁着，像素位移不再变。",
+    "从画面的一头拍起，每次往同一个方向挪，和上一张重叠三分之一左右，上下别错开。",
   ]
   /// How to put them together, one step a line.
   static let stitching = [
-    "在胶片条上按拍的顺序 ⌘ 点或 ⇧ 连选这几张，右键「接片（N 张接成一张）」，或菜单「画面 › 接片…」。",
-    "App 先按每张自己的读法去串色、除平场，再在重叠处对准：底片挪了多少、转了多少，镜头的桶形或枕形畸变，底片没压平留下的错位；几张的亮度拉齐，在重叠的中间渐变过去。两张 6100 万像素约 3–6 秒。",
-    "接好的是一张新画面，在第一张的位置上替换这几张，沿用第一张的调整，存在这一卷的 Decoded 里。⌘Z 撤销，原来的文件不动。",
+    "拍完一格按「接片」，就接着拍下一格；也可以先不接，以后在胶片条上右键这一格的任意一张「接片」。没用接片拍拍的，⌘ 或 ⇧ 连选这几张再右键。",
+    "接好的一张换掉这几张，沿用第一张的调整；⌘Z 撤销，原来的文件不动。",
   ]
+  /// How the app puts them together, and what it can put together: behind ⓘ.
+  static let how = """
+    App 先按每张自己的读法去串色、除平场，再在重叠处对准：底片挪了多少、转了多少，镜头的桶形或枕形畸变，底片没压平留下的错位；几张的亮度拉齐，在重叠的中间渐变过去。两张 6100 万像素约 3–6 秒。接好的存在这一卷的 Decoded 里。
+
+    能接的：同一卷里从传感器读出的翻拍（无压缩 RAW），大小一样（单张和像素位移不混着），去串色一样，平场用同一张空白帧；重叠至少十分之一，错开不超过画面高的八分之一。只能接成一排：4×5 这种要横竖都分的还接不了。
+    """
 }
 
 /// The guide shown: with `problem`, why the frames chosen cannot be stitched; with `tiles`, 接片
@@ -75,7 +86,7 @@ struct StitchGuideSheet: View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 3) {
         Text("接片").font(.system(size: 15, weight: .semibold))
-        Text("比一次翻拍大的底片（比如 120 的长边）一排拍几张，接成一张：同样的相机，每毫米底片分到更多像素。")
+        Text("底片比一次翻拍能拍下的大（比如 120 的长边）时，分几张拍、再接成一张：同样的相机，每毫米底片分到的像素更多。")
           .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
       if let problem = showing.problem {
@@ -101,11 +112,22 @@ struct StitchGuideSheet: View {
           steps("接", StitchGuide.stitching, from: StitchGuide.shooting.count + 1)
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
-      HStack {
+      HStack(spacing: 8) {
+        HStack(spacing: 4) {
+          InfoButton(text: StitchGuide.how, about: "接片")
+          Text("App 怎么接、什么能接").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
         Spacer()
         if showing.tiles > 1 {
           Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
           Button("接片（\(showing.tiles) 张）") { m.stitchFromGuide() }.keyboardShortcut(.defaultAction)
+        } else if m.tileShoot == nil, m.camera.connected {
+          Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button("开始接片拍") {
+            dismiss()
+            m.beginTileShootFromGuide()
+          }.keyboardShortcut(.defaultAction)
+            .help("到 ① 翻拍的取景，一张张带着拍")
         } else {
           Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
         }
@@ -131,9 +153,9 @@ struct StitchGuideSheet: View {
   func table(highlight: FilmFormat) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       Text("每种画幅拍几张（约 0.6 倍、重叠三分之一）").font(.system(size: 11, weight: .medium))
-      Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 3) {
         GridRow {
-          ForEach(["画幅", "张数", "每次挪", "一张拍下", "每毫米像素"], id: \.self) {
+          ForEach(["画幅", "拍几张", "每次挪", "细节比一张拍下"], id: \.self) {
             Text($0).font(.system(size: 10)).foregroundStyle(.secondary)
           }
         }
@@ -143,9 +165,9 @@ struct StitchGuideSheet: View {
             Text(r.name).fontWeight(ours ? .semibold : .regular)
             Text("\(r.shots) 张")
             Text(StitchGuide.mm(r.step))
-            Text(String(format: "%.2f 倍", r.single))
-            Text(r.worthIt ? String(format: "× %.1f", r.gain) : "一张就好")
+            Text(r.worthIt ? String(format: "多 %.1f 倍", r.gain) : "差不多，一张就好")
               .foregroundStyle(r.worthIt ? .primary : .secondary)
+              .help(String(format: "一张拍下整个画面是 %.2f 倍，接片是约 0.6 倍：每毫米底片的像素多 %.1f 倍", r.single, r.gain))
           }
           .font(.system(size: 11)).monospacedDigit()
           .foregroundStyle(ours ? Hardware.amberText : .primary)

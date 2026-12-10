@@ -43,11 +43,24 @@ extension AppModel {
     return nil
   }
 
+  /// The frames 接片 puts together: those chosen; one alone of a row 接片拍 shot stands for its row.
+  var stitchChoice: [FilmFrame] {
+    let chosen = selection
+    guard chosen.count == 1, let mark = chosen[0].tile else { return chosen }
+    let row = frames.filter { $0.tile?.group == mark.group }
+    return row.count >= 2 ? row : chosen
+  }
+
   /// 接片 asked for from a menu: the guide in its place, saying why, when the frames chosen cannot
   /// be stitched; the guide first, its 接片 key going on, the first time; else stitched at once.
+  /// One tile of a row chosen alone, its row is chosen with it, to show what goes in.
   func requestStitch() {
     guard !isWorking else { return }
-    let chosen = selection
+    let chosen = stitchChoice
+    if chosen.count > selection.count, let first = chosen.first {
+      selectedID = first.id
+      alsoSelected = Set(chosen.dropFirst().map(\.id))
+    }
     if let why = stitchBlocked(chosen) {
       stitchGuide = StitchGuideShowing(problem: why)
     } else if !preferences.stitchGuideSeen {
@@ -65,13 +78,23 @@ extension AppModel {
     stitchSelection()
   }
 
-  /// The frames chosen, in the roll's order (which is the order shot), stitched into one frame in
+  /// The frames chosen stitched (`stitch`).
+  func stitchSelection() { stitch(selection.map(\.id)) }
+
+  /// The frames `ids`, in the roll's order (which is the order shot), stitched into one frame in
   /// place of them: an edit ⌘Z undoes; the tiles' files stay in the roll's folder. The work goes on
-  /// off the main thread, the status saying how far it is.
-  func stitchSelection() {
-    let chosen = selection
+  /// off the main thread, the status saying how far it is; asked for while another row is being
+  /// stitched, it waits for it.
+  func stitch(_ ids: [UUID]) {
+    let wanted = Set(ids)
+    let chosen = frames.filter { wanted.contains($0.id) }
     if let why = stitchBlocked(chosen) {
       status = "接片：" + why
+      return
+    }
+    if stitching {
+      stitchesWaiting.append(chosen.map(\.id))
+      status = "接片：这一格排在上一格后面（\(stitchesWaiting.count) 格在等）"
       return
     }
     guard !isWorking, let root = sessionURL else { return }
@@ -91,6 +114,7 @@ extension AppModel {
       DispatchQueue.main.async {
         self.stitching = false
         guard self.sessionURL == root else {
+          self.stitchesWaiting = []
           if case .success = result { self.status = "接片已写好（\(out.lastPathComponent)），但这时已换到别的卷，没有加进那一卷" }
           return
         }
@@ -100,6 +124,7 @@ extension AppModel {
           self.status = "接片没有完成：" + error.localizedDescription
           self.errorText = "接片没有完成：\(error.localizedDescription)"
         }
+        if !self.stitchesWaiting.isEmpty { self.stitch(self.stitchesWaiting.removeFirst()) }
       }
     }
   }
@@ -130,6 +155,7 @@ extension AppModel {
     f.edgeBase = nil
     f.dust = nil
     f.heals = nil
+    f.tile = nil
     f.enabled = true
     let folder = url.deletingLastPathComponent().path
     f.stitch = StitchInfo(

@@ -331,5 +331,118 @@ enum StitchTests {
       && StitchGuide.rows.allSatisfy { $0.shots == 1 || ($0.overlap >= 1.0 / 3 - 1e-9 && $0.overlap < 0.9) }
       && !StitchGuide.rows[0].worthIt && StitchGuide.rows[1...].allSatisfy(\.worthIt) && abs(StitchGuide.fieldMM - 40) < 1e-9,
       "the guide's shots and steps for each format: \(plan.joined(separator: ", "))")
+
+    // 接片拍: the live view followed against the last tile under the copy light's fall-off, which
+    // stays where it is as the film moves: found to within a hundredth of the frame, the film not
+    // moved told apart, a film moved past it or another film not matched at all.
+    func liveGrey(_ x: Double, _ y: Double, of picture: Scene = scene, seed: UInt64) -> TileMatch.Grey? {
+      let p = tile(picture, Shot(offset: (x, y), flat: light, noise: 0.003, seed: seed), width: 360, height: 240)
+      return withExtendedLifetime(p) { p.image.flatMap { TileMatch.grey($0) } }
+    }
+    let lastTile = liveGrey(200, 150, seed: 40)
+    var spent = 0.0
+    func follow(_ x: Double, _ y: Double, of picture: Scene = scene, seed: UInt64) -> TileOffset? {
+      let start = Date()
+      defer { spent += Date().timeIntervalSince(start) }
+      guard let lastTile, let now = liveGrey(x, y, of: picture, seed: seed) else { return nil }
+      return TileMatch.offset(lastTile, now)
+    }
+    let along = follow(200 + 0.62 * 360, 150 + 0.04 * 240, seed: 41)
+    let downward = follow(200 - 0.03 * 360, 150 + 0.5 * 240, seed: 42)
+    let unmoved = follow(200, 150, seed: 43)
+    let thin = follow(200 + 0.84 * 360, 150, seed: 44)
+    let past = follow(200 + 0.95 * 360, 150, seed: 45)
+    let otherFilm = follow(200, 150, of: Scene(width: 1300, height: 720, seed: 99), seed: 46)
+    try check(along.map { abs($0.dx + 0.62) < 0.01 && abs($0.dy + 0.04) < 0.01 && $0.way == .left && abs($0.overlap - 0.38) < 0.01 } == true
+      && downward.map { abs($0.dx - 0.03) < 0.01 && abs($0.dy + 0.5) < 0.01 && $0.way == .up && abs($0.across - 0.03) < 0.01 } == true
+      && unmoved.map { $0.along < AppModel.tileStill } == true && thin.map { abs($0.overlap - 0.16) < 0.01 } == true
+      && past == nil && otherFilm == nil,
+      String(format: "接片拍 follows the film in the live view: %.3f, %.3f for −0.62, −0.04; %.3f, %.3f for 0.03, −0.5; a sixth still shared found, past it and another film not (%.0f ms a frame)",
+        along?.dx ?? 9, along?.dy ?? 9, downward?.dx ?? 9, downward?.dy ?? 9, spent / 6 * 1000))
+
+    // What the bar says to do, for each way the film can lie against the last tile.
+    var shoot = TileShoot(planned: 3)
+    let saidFirst = TileAdvice.of(shoot, offset: nil, lost: false, stepMM: 17)
+    shoot.shot = 1
+    shoot.tiles = [UUID()]
+    func advice(_ dx: Double, _ dy: Double, lost: Bool = false, shooting: Bool = false) -> TileAdvice {
+      TileAdvice.of(shoot, offset: TileOffset(dx: dx, dy: dy, score: 0.9), lost: lost, stepMM: 17, shooting: shooting)
+    }
+    let saidStill = advice(-0.01, 0), saidGood = advice(-0.66, 0.01), saidThin = advice(-0.85, 0), saidLost = advice(0, 0, lost: true)
+    let saidCrooked = advice(-0.6, 0.15), saidBusy = advice(-0.6, 0, shooting: true), saidMore = advice(-0.3, 0)
+    let saidMagnified = TileAdvice.of(shoot, offset: nil, lost: false, stepMM: 17, magnified: true)
+    shoot.way = .left
+    shoot.shot = 2
+    shoot.tiles.append(UUID())
+    let saidBack = advice(0.6, 0)
+    shoot.shot = 3
+    shoot.tiles.append(UUID())
+    let saidDone = advice(0, 0)
+    try check(saidFirst.text.contains("第 1 张") && saidStill.text.contains("还没挪") && saidStill.text.contains("约 17 mm")
+      && saidGood.tone == .good && saidGood.text.contains("重叠 34%") && saidGood.text.contains("第 2 张") && saidThin.tone == .warn && saidThin.text.contains("重叠 15%")
+      && saidLost.tone == .bad && saidLost.text.contains("找不到第 1 张") && saidCrooked.tone == .bad && saidCrooked.text.contains("上下错开")
+      && saidBusy.text.contains("先别动底片") && saidMore.text.contains("再挪一点") && saidMagnified.text.contains("回到 1×") && saidBack.tone == .bad && saidBack.text.contains("方向反了") && saidBack.text.contains("往左")
+      && saidDone.tone == .good && saidDone.text.contains("3 张都拍好了"),
+      "the bar says what to do: \(saidGood.text) / \(saidThin.text) / \(saidLost.text) / \(saidBack.text)")
+
+    // In a roll: tiles come in while 接片拍 is on, each marked as the film's next; 先不接 goes on to
+    // the next film, its tiles another's. One tile of the first chosen alone stands for its row;
+    // the bar's 接片 for the second, asked while the first is stitched, waits its turn.
+    let before = model.frames.count
+    model.tileShoot = TileShoot(planned: StitchGuide.shots(for: .six7))
+    func shootRow(_ name: String) throws -> [UUID] {
+      for (k, t) in tiles.enumerated() {
+        let url = rollDecoded.appendingPathComponent("\(name)\(k + 1).tif")
+        try FileManager.default.copyItem(at: t.url, to: url)
+        model.addCapturedFrame(url, original: url, linear: true, sensor: true, pictureArea: .full)
+        if let i = model.frames.indices.last { model.frames[i].flatField = light }
+      }
+      return Array(model.frames.suffix(3).map(\.id))
+    }
+    let filmA = model.tileShoot?.group
+    var rowA = try shootRow("A")
+    let marksA = rowA.compactMap { id in model.frames.first { $0.id == id }?.tile }
+    try check(marksA.map(\.index) == [1, 2, 3] && marksA.allSatisfy { $0.group == filmA } && model.tileShoot?.tiles == rowA
+      && model.tileShoot?.done == true && model.tileShoot?.shot == 3,
+      "tiles shot in 接片拍 are marked as one film's, numbered in the order shot, and the film is done at the third of the three 6×7 takes")
+    // The last shot again: deleted, it drops out of its film, and the one shot in its place takes its turn.
+    model.remove(rowA[2])
+    let pruned = model.tileShoot.map { $0.tiles == Array(rowA[0...1]) && $0.shot == 2 && !$0.done } == true
+    let redo = rollDecoded.appendingPathComponent("A3b.tif")
+    try FileManager.default.copyItem(at: tiles[2].url, to: redo)
+    model.addCapturedFrame(redo, original: redo, linear: true, sensor: true, pictureArea: .full)
+    if let i = model.frames.indices.last { model.frames[i].flatField = light }
+    rowA[2] = model.frames.last?.id ?? rowA[2]
+    try check(pruned && model.tileShoot?.tiles == rowA && model.tileShoot?.done == true && model.frames.last?.tile == TileMark(group: filmA!, index: 3),
+      "a tile deleted to be shot again drops out of its film, and the one shot in its place takes its turn")
+    let bar = NSHostingView(rootView: TileShootBar(m: model, camera: model.camera, follow: model.tileFollow).frame(width: 760))
+    bar.layoutSubtreeIfNeeded()
+    try check(bar.fittingSize.height > 30 && bar.fittingSize.height < 120, "接片拍's bar lays out over the controls: \(Int(bar.fittingSize.width))×\(Int(bar.fittingSize.height))")
+    model.nextTileFilm()
+    let filmB = model.tileShoot?.group
+    let rowB = try shootRow("B")
+    try check(filmB != filmA && model.tileShoot?.tiles == rowB && model.tileShoot?.planned == 3 && model.tileRow(model.frames[before]).map(\.id) == rowA,
+      "先不接，拍下一格: the next film's tiles are another row, the first's kept as they were")
+    model.selectedID = rowA[1]
+    model.alsoSelected = []
+    let standsFor = model.stitchChoice.map(\.id)
+    model.stitchRow(of: rowA[1])
+    let firstGoing = model.stitching && model.selectionIDs == Set(rowA)
+    model.stitchShotTiles()
+    let queued = model.stitchesWaiting.count == 1 && model.status.contains("排在上一格后面")
+    let nextFilm = model.tileShoot.map { $0.group != filmB && $0.tiles.isEmpty && $0.planned == 3 } == true
+    for _ in 0..<1200 where model.stitching || !model.stitchesWaiting.isEmpty { settle() }
+    let rowsMade = model.frames.filter { $0.stitch != nil && $0.tile == nil }.compactMap { $0.sourcePath.map { URL(fileURLWithPath: $0).lastPathComponent } }
+    try check(standsFor == rowA && firstGoing && queued && nextFilm && model.frames.count == before + 2 && !model.frames.contains { $0.tile != nil }
+      && rowsMade.suffix(2) == ["Stitch-003.tif", "Stitch-004.tif"]
+      && model.frames.last?.stitch?.tiles == ["B1.tif", "B2.tif", "B3.tif"],
+      "one tile of a row chosen alone stands for its row; the second row's 接片, asked while the first is stitched, waits its turn and the next film begins: \(rowsMade)")
+    edits.undo()
+    let returned = model.frames.suffix(3)
+    try check(returned.map(\.id) == rowB && returned.compactMap(\.tile).map(\.index) == [1, 2, 3] && returned.allSatisfy { $0.tile?.group == filmB },
+      "⌘Z brings a row's tiles back still marked as its film's")
+    let kept = try JSONDecoder().decode(FilmFrame.self, from: JSONEncoder().encode(returned.first!))
+    try check(kept.tile == returned.first?.tile, "a tile's mark is kept with the roll")
+    model.endTileShoot()
   }
 }

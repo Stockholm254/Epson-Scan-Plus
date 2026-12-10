@@ -998,6 +998,8 @@ struct FilmFrame: Identifiable, Codable {
   var heals: [HealSpot]? = nil
   /// Stitched from several copies of one film (接片), their files; nil for any other frame.
   var stitch: StitchInfo? = nil
+  /// Shot by 接片拍 as one of a row of tiles of one film, to be stitched; nil for any other frame.
+  var tile: TileMark? = nil
   var captureRect: NormalRect { scanRect ?? rect }
   var hasFullResolution: Bool {
     sourcePath != nil || (scanPath != nil && captureRect.contains(rect))
