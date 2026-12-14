@@ -48,9 +48,81 @@ enum StepTests {
     model.frames[0].adjustments.leakFix = nil
     try check(model.showsDemasked == false && inDemasking.exposure == 0 && inDemasking.saturation == Adjustments().saturation
       && inDemasking.curves == nil && inDemasking.leakFix == nil && inDemasking.base == RGB(r: 0.5, g: 0.3, b: 0.2)
-      && inDemasking.inputGamma == 1.8 && inDemasking.autoWhiteBalance == Adjustments().autoWhiteBalance
+      && inDemasking.inputGamma == 1.8 && !inDemasking.autoWhiteBalance && inDemasking.bareAsShot == true
       && inGrading.exposure == 0.5 && inGrading.saturation == 1.3 && inGrading.leakFix != nil,
-      "② shows the frame de-masked only (its base and reading, no grading, no repair), ③ as it is graded")
+      "② shows the frame de-masked only (its base and reading, no grading, no repair, white balance 原片), ③ as it is graded")
+
+    do {
+      // ② is 原片, as ③ is with 原片 chosen: the same balance and ends, without a calibration in use
+      // (the base alone out) and with one (its neutral); the old 自动 ② used to show, with gray
+      // pixels never looked for there, lined up each channel's black, a cast of its own (roll 7514's
+      // frame 32 came out purple, 2026-12-13). The label over the picture says what is shown.
+      let w = 120, h = 80
+      let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+      for x in 0..<w {
+        for y in 0..<h {
+          // Greys thin to dense under an orange mask, and a dense patch whose blue layer is far denser.
+          let d = Double(x % 60) / 60 * 0.9 + Double(y) / Double(h) * 0.3
+          let v: (Double, Double, Double) = x < w / 2
+            ? (0.8 * pow(10, -d), 0.5 * pow(10, -d * 1.1), 0.3 * pow(10, -d * 1.25))
+            : (0.8 * pow(10, -0.3), 0.5 * pow(10, -0.4), 0.3 * pow(10, -1.1))
+          ctx.setFillColor(CGColor(red: v.0, green: v.1, blue: v.2, alpha: 1))
+          ctx.fill(CGRect(x: x, y: h - 1 - y, width: 1, height: 1))
+        }
+      }
+      let negative = ctx.makeImage()!
+      let pipe = ImagePipeline.shared
+      var film = model.frames[2]
+      film.adjustments.inputGamma = 2.2
+      film.adjustments.exposure = 0.4
+      model.frames[2] = film
+      model.selectedID = film.id
+      model.convertStep = .grade
+      model.setBalanceMode(.asShot)
+      var chosen = model.frames[2].adjustments
+      chosen.exposure = 0
+      let demaskedNow = AppModel.demasked(model.frames[2]).adjustments
+      var oldDemasked = model.frames[2].adjustments
+      oldDemasked.takeGrading(from: Adjustments())
+      func same(_ a: ToneAnalysis, _ b: ToneAnalysis) -> Bool {
+        zip(a.balance.values, b.balance.values).allSatisfy { abs($0 - $1) < 1e-6 } && abs(a.low - b.low) < 1e-6 && abs(a.high - b.high) < 1e-6
+      }
+      let generic = model.conversionProfile
+      let inTwo = pipe.analyze(negative, settings: demaskedNow, profile: generic)
+      let asShotThree = pipe.analyze(negative, settings: chosen, profile: generic)
+      let oldTwo = pipe.analyze(negative, settings: oldDemasked, profile: generic)
+      model.convertStep = .demask
+      let saidInTwo = model.balanceShort(model.asShown(model.frames[2]), withOffsets: false)
+      try check(same(inTwo, asShotThree) && inTwo.balance.values.allSatisfy { abs($0) < 1e-9 }
+        && oldTwo.balance.values.contains { abs($0) > 0.01 } && saidInTwo == "原片 · 不配平",
+        String(format: "② shows 原片, the base alone out, as ③ with 原片 chosen; the old 自动 it showed moved the balance by up to %.3f; its label: %@",
+          oldTwo.balance.values.map(abs).max() ?? 0, saidInTwo))
+      // A calibration chosen for the roll: in use, ② and ③'s 原片 are its neutral; switched off, the
+      // base alone, and the label no longer says the calibration's neutral.
+      var calibrated = FilmProfile.builtins[0]
+      calibrated.id = "steps-calibrated"
+      calibrated.offsets = RGB(r: -0.05, g: 0, b: 0.065)
+      model.profile = calibrated
+      model.useCalibration = true
+      let withCalibration = model.conversionProfile
+      let inTwoCalibrated = pipe.analyze(negative, settings: demaskedNow, profile: withCalibration)
+      let threeCalibrated = pipe.analyze(negative, settings: chosen, profile: withCalibration)
+      let saidCalibrated = model.balanceShort(model.asShown(model.frames[2]), withOffsets: false)
+      model.useCalibration = false
+      let saidOff = model.balanceShort(model.asShown(model.frames[2]), withOffsets: false)
+      model.convertStep = .grade
+      let saidOffInThree = model.balanceShort(model.frames[2], withOffsets: false)
+      model.profile = FilmProfile.builtins[0]
+      model.useCalibration = true
+      try check(same(inTwoCalibrated, threeCalibrated) && !same(inTwoCalibrated, inTwo)
+        && saidCalibrated == "原片 · 标定预设的中性" && saidOff == "原片 · 不配平" && saidOffInThree == "原片 · 不配平",
+        "with a calibration in use ② and ③'s 原片 are its neutral; with 用标定 off the label says 原片 · 不配平, not the calibration's neutral: \(saidCalibrated) / \(saidOff)")
+      model.frames[2] = FilmFrame(name: "03", rect: .full, format: "135")
+      model.frames[2].id = ids[2]
+      model.selectedID = ids[0]
+      model.convertStep = .demask
+    }
 
     // 重置 in ③ leaves ②'s, in ② leaves ③'s.
     model.convertStep = .grade

@@ -616,9 +616,14 @@ final class AppModel: ObservableObject {
   }
   /// The single view shows ③'s before (`showBefore`): only in ③.
   var showsBefore: Bool { showBefore && page == .convert && convertStep == .grade }
-  /// ② shows the frame as de-masking leaves it: ③'s grading as new (white balance and levels
-  /// automatic, nothing else), no light-leak repair, no sharpening; the picture 去漏光 works on too.
+  /// ② shows the frame as de-masking leaves it: ③'s grading as new but for its white balance,
+  /// which is 原片 (levels automatic, nothing else), no light-leak repair, no sharpening.
   var showsDemasked: Bool { page == .convert && convertStep == .demask }
+  /// The frame as ② shows it. Its white balance is 原片, as ③ has it when 原片 is chosen (the user's
+  /// word, 2026-12-13): the calibrated neutral while a calibration is in use, else the base alone
+  /// out, a slide's own colour. Until then it was ③'s new 自动, which ② never looked for gray
+  /// pixels for, so it stayed at the old 自动: without a calibration, each channel's black lined
+  /// up, a cast that was neither ③'s 原片 nor its 自动 (roll 7514's frame 32 came out purple).
   static func demasked(_ f: FilmFrame) -> FilmFrame {
     var d = f
     // Its ends found its own way, as ③ finds them (`Adjustments.ends`).
@@ -626,6 +631,10 @@ final class AppModel: ObservableObject {
     d.adjustments.takeGrading(from: Adjustments())
     d.adjustments.ends = ends
     d.adjustments.leakFix = nil
+    // 原片, as `setBalanceMode(.asShot)` leaves the section: nothing balanced past the conversion's
+    // own neutral, which is the calibration's where one is in use (the conversion's profile).
+    d.adjustments.autoWhiteBalance = false
+    d.adjustments.bareAsShot = balancesLayers(d.adjustments) ? true : nil
     return d
   }
   /// The frame as the picture shows it now: in ②, and in ③ showing its before (`showsBefore`),
@@ -2624,6 +2633,9 @@ final class AppModel: ObservableObject {
   /// laid over it after.
   func balanceShort(_ f: FilmFrame, withOffsets: Bool = true) -> String {
     let s = f.adjustments
+    // A calibrated neutral in the conversion: the roll's calibration, chosen and in use (to 0.27.0
+    // it said so whenever one was chosen, 用标定 off too).
+    let calibrated = conversionProfile.offsets != nil && s.inputIsNegative && !s.isSlide
     // One layer, grey by its film: nothing balanced, nothing laid over it.
     if s.isMonochrome { return "黑白负片 · 中性" }
     var parts = [String]()
@@ -2633,15 +2645,15 @@ final class AppModel: ObservableObject {
       // While they are looked for (a fraction of a second), 自动 as it shows until then.
       switch s.autoNeutral {
       case .some(.found): parts.append("自动 · 灰像素")
-      case .some(.none): parts.append(profile.offsets != nil ? "自动 · 没找到灰像素，按标定的中性" : "自动 · 没找到灰像素")
-      default: parts.append(profile.offsets != nil ? "标定预设的中性" : "自动")
+      case .some(.none): parts.append(calibrated ? "自动 · 没找到灰像素，按标定的中性" : "自动 · 没找到灰像素")
+      default: parts.append(calibrated ? "标定预设的中性" : "自动")
       }
-    } else if profile.offsets != nil {
-      parts.append("标定预设的中性")
+    } else if calibrated {
+      parts.append(s.autoWhiteBalance ? "标定预设的中性" : "原片 · 标定预设的中性")
     } else if s.autoWhiteBalance {
       parts.append(s.sharedBalance == true ? "自动 · 整卷同一" : "自动")
     } else {
-      parts.append("不配平")
+      parts.append(s.isSlide ? "原片 · 片子本来的颜色" : "原片 · 不配平")
     }
     guard withOffsets else { return parts.joined(separator: " · ") }
     if abs(s.warmth) > 0.005 { parts.append(String(format: "冷暖 %+.2f", s.warmth)) }
