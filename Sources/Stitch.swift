@@ -256,11 +256,15 @@ enum Stitch {
     return (sab - sa * sb / N) / (va * vb).squareRoot()
   }
 
-  /// Where `b` lies on `a`, both shrunk alike: the film moved along one side or the other, by a tenth
-  /// to all but a twentieth of the picture, and across by up to an eighth; the best of all such.
-  static func coarse(_ a: Plane, _ b: Plane) -> (dx: Int, dy: Int, r: Double)? {
+  /// Where `b` may lie on `a`, both shrunk alike: the film moved along one side or the other, by a
+  /// tenth to all but a twentieth of the picture, and across by up to an eighth. The best few
+  /// places, best first, each a peak of its own (no place next to it agrees better), as near the
+  /// best as `within` and above `floor`: shrunk this far, a thin overlap can agree as well as the
+  /// true one or a little better (a picture whose top and bottom look alike at a glance, roll 1153's
+  /// frames 10 and 11, 0.937 against 0.927), which only the fit in detail tells apart.
+  static func coarse(_ a: Plane, _ b: Plane, keep: Int = 3, within: Double = 0.15, floor: Double = 0.4) -> [(dx: Int, dy: Int, r: Double)] {
     let w = min(a.width, b.width), h = min(a.height, b.height)
-    guard w >= 16, h >= 16 else { return nil }
+    guard w >= 16, h >= 16 else { return [] }
     var tried = [(Int, Int)]()
     let alongX = max(2, w / 20)...max(2, w - w / 10), acrossY = -(h / 8)...(h / 8)
     for d in alongX { for s in [-1, 1] { for e in acrossY { tried.append((s * d, e)) } } }
@@ -271,8 +275,20 @@ enum Stitch {
       let o = out.baseAddress!
       DispatchQueue.concurrentPerform(iterations: tried.count) { k in o[k] = correlation(a, b, dx: tried[k].0, dy: tried[k].1) }
     }
-    guard let best = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[best] > 0 else { return nil }
-    return (tried[best].0, tried[best].1, scores[best])
+    // Each place's score, to read its neighbours'; the two kinds of move meet where both are short.
+    var at = [Int: Double](minimumCapacity: tried.count)
+    func key(_ dx: Int, _ dy: Int) -> Int { (dx + 50_000) * 100_000 + dy + 50_000 }
+    for (k, t) in tried.enumerated() { at[key(t.0, t.1)] = scores[k] }
+    var peaks = [(dx: Int, dy: Int, r: Double)]()
+    for (k, t) in tried.enumerated() where scores[k] > floor {
+      var top = true
+      for j in -1...1 { for i in -1...1 where i != 0 || j != 0 { if let n = at[key(t.0 + i, t.1 + j)], n > scores[k] { top = false } } }
+      // A flat top read once.
+      if top && !peaks.contains(where: { abs($0.dx - t.0) <= 1 && abs($0.dy - t.1) <= 1 }) { peaks.append((t.0, t.1, scores[k])) }
+    }
+    peaks.sort { $0.r > $1.r }
+    guard let best = peaks.first?.r else { return [] }
+    return Array(peaks.prefix { $0.r >= best - within }.prefix(keep))
   }
 
   /// The best of the offsets within `radius` of `near`, every point read up to about a million.
@@ -545,7 +561,13 @@ enum Stitch {
     return out
   }
 
-  /// Where `b` lies on `a` (their greens at full size, `greens`): found coarse to fine, then fitted.
+  /// The least share of `b` a fit may end with on `a`: the coarse search starts at a tenth, and a fit
+  /// that slid well under it (roll 1153's 10 and 11 fitted at 6.7% where they overlap by 58%) has
+  /// found a thin band that only looks alike.
+  static let leastOverlap = 0.08
+
+  /// Where `b` lies on `a` (their greens at full size, `greens`): found coarse to fine, then fitted,
+  /// from each of the few places the coarse search leaves (`coarse`), the one that fits best kept.
   /// `lens` given, the lens is held there; nil, it is fitted too. Nil when they do not overlap well
   /// enough to tell.
   static func align(_ a: Plane, _ b: Plane, lens: Double?) -> Match? {
@@ -565,28 +587,37 @@ enum Stitch {
       return (detail(p.a, radius: r), detail(p.b, radius: r))
     }
     let top = detailed(coarsest)
-    guard var found = coarse(top.a, top.b), found.r > 0.4 else { return nil }
-    var f = coarsest
-    // Down to a half of the picture's points each way by correlation, then fitted from a quarter.
-    for next in levels.dropFirst() where next >= 2 {
-      let p = detailed(next)
-      let ratio = Double(f) / Double(next)
-      let near = (Int((Double(found.dx) * ratio).rounded()), Int((Double(found.dy) * ratio).rounded()))
-      found = refine(p.a, p.b, near: near, radius: Int(ratio.rounded(.up)) + 1)
-      f = next
-    }
-    // Two pictures that only look alike at a glance (a sky on a sky) agree no better in detail.
-    guard f == coarsest || found.r > 0.5 else { return nil }
-    let start = Rigid(angle: 0, x: Double(found.dx * f), y: Double(found.dy * f))
     let fine = levels.filter { $0 <= 4 }
-    let stack = (fine.isEmpty ? [1] : fine).map { f -> (a: Plane, b: Plane) in
-      let p = planes(f)
-      return (fitted(p.a), fitted(p.b))
+    var stack: [(a: Plane, b: Plane)]?
+    func followed(_ place: (dx: Int, dy: Int, r: Double)) -> Match? {
+      var found = place, f = coarsest
+      // Down to a half of the picture's points each way by correlation, then fitted from a quarter.
+      for next in levels.dropFirst() where next >= 2 {
+        let p = detailed(next)
+        let ratio = Double(f) / Double(next)
+        let near = (Int((Double(found.dx) * ratio).rounded()), Int((Double(found.dy) * ratio).rounded()))
+        found = refine(p.a, p.b, near: near, radius: Int(ratio.rounded(.up)) + 1)
+        f = next
+      }
+      // Two pictures that only look alike at a glance (a sky on a sky) agree no better in detail.
+      guard f == coarsest || found.r > 0.5 else { return nil }
+      let start = Rigid(angle: 0, x: Double(found.dx * f), y: Double(found.dy * f))
+      if stack == nil {
+        stack = (fine.isEmpty ? [1] : fine).map { f -> (a: Plane, b: Plane) in
+          let p = planes(f)
+          return (fitted(p.a), fitted(p.b))
+        }
+      }
+      guard let match = fit(stack!, full: (a.width, a.height), start: start, lens: lens ?? 0, fitLens: lens == nil),
+        match.r > 0.5, match.overlap >= leastOverlap
+      else { return nil }
+      return match
     }
-    guard let match = fit(stack, full: (a.width, a.height), start: start, lens: lens ?? 0, fitLens: lens == nil),
-      match.r > 0.5
-    else { return nil }
-    return match
+    var best: Match?
+    for place in coarse(top.a, top.b) {
+      if let m = followed(place), m.r > (best?.r ?? -1) { best = m }
+    }
+    return best
   }
 }
 

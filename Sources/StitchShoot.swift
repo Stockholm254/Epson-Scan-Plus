@@ -25,6 +25,9 @@ struct TileShoot: Equatable {
   var way: TileOffset.Way?
   /// A picture that came in and cannot be a tile, said until the next press.
   var note: String?
+  /// How many tiles the film before had when it was given to 接片 (shot full, or its key), said
+  /// until this one's first press.
+  var stitchedBefore: Int?
   /// Every tile planned is shot and in.
   var done: Bool { shot >= planned && tiles.count >= shot }
   /// A press whose picture has not come yet.
@@ -84,6 +87,8 @@ extension AppModel {
     guard var t = tileShoot else { return }
     t.planned = min(max(count, t.shot, 2), TileShoot.most)
     tileShoot = t
+    // Down to those shot, all in: full.
+    stitchIfFull()
   }
   /// The shutter from ①: in 接片拍, over a focus lock kept held, so that every tile is focused as
   /// the first was; the live view as it was pressed kept, to follow the film from.
@@ -155,7 +160,15 @@ extension AppModel {
     guard let t = tileShoot, ids.count >= 2 else { return }
     preferences.stitchGuideSeen = true
     nextTileFilm(planned: t.planned)
+    tileShoot?.stitchedBefore = ids.count
     stitch(ids)
+  }
+  /// A film shot full, every tile planned in: stitched at once, and on to the next (the user's
+  /// word, 2026-12-26: 排满选定张数后就自动接片). Called as a tile comes in, once its padded lines
+  /// are known (`measurePictureAreas`, so that all are read alike), and as − takes the count down.
+  func stitchIfFull() {
+    guard let t = tileShoot, t.done, tilesOfShoot().count >= 2 else { return }
+    stitchShotTiles()
   }
   /// On to the next film, the tiles shot kept as they are, to be stitched later from the strip.
   func nextTileFilm(planned: Int? = nil) {
@@ -233,12 +246,13 @@ struct TileAdvice: Equatable {
     let about = stepMM.map { "（约 \(StitchGuide.mm($0))）" } ?? ""
     if let note = t.note { return TileAdvice(text: note, tone: .bad) }
     if t.shot == 0 {
-      return TileAdvice(text: "把画面的一头放进取景，那一头的片边也拍进来；对好焦以后拍第 1 张")
+      let before = t.stitchedBefore.map { "上一格的 \($0) 张拍满了，已经在接（状态栏里看进度，⌘Z 撤销）。下一格：" } ?? ""
+      return TileAdvice(text: before + "把画面的一头放进取景，那一头的片边也拍进来；对好焦以后拍第 1 张")
     }
     if shooting { return TileAdvice(text: "第 \(t.shot) 张在拍、在传：先别动底片", tone: .warn) }
     if t.shot >= t.planned {
       if t.waiting { return TileAdvice(text: "第 \(t.shot) 张在读，读好就能接") }
-      return TileAdvice(text: "\(t.tiles.count) 张都拍好了：接成一张，或者先拍下一格，以后在胶片条上右键接", tone: .good)
+      return TileAdvice(text: "\(t.tiles.count) 张都拍好了，马上接成一张", tone: .good)
     }
     let last = t.shot, next = t.shot + 1
     let way = t.way.map { "让画面往\(wayName($0))走" } ?? "往一个方向挪"

@@ -81,13 +81,11 @@ extension AppModel {
   /// The frames chosen stitched (`stitch`).
   func stitchSelection() { stitch(selection.map(\.id)) }
 
-  /// The frames `ids`, in the roll's order (which is the order shot), stitched into one frame in
-  /// place of them: an edit ⌘Z undoes; the tiles' files stay in the roll's folder. The work goes on
-  /// off the main thread, the status saying how far it is; asked for while another row is being
-  /// stitched, it waits for it.
+  /// The frames `ids`, in the order shot, stitched into one frame in place of them: an edit ⌘Z
+  /// undoes; the tiles' files stay in the roll's folder. The work goes on off the main thread, the
+  /// status saying how far it is; asked for while another row is being stitched, it waits for it.
   func stitch(_ ids: [UUID]) {
-    let wanted = Set(ids)
-    let chosen = frames.filter { wanted.contains($0.id) }
+    let chosen = Self.inOrderShot(frames, ids)
     if let why = stitchBlocked(chosen) {
       status = "接片：" + why
       return
@@ -97,7 +95,10 @@ extension AppModel {
       status = "接片：这一格排在上一格后面（\(stitchesWaiting.count) 格在等）"
       return
     }
-    guard !isWorking, let root = sessionURL else { return }
+    guard !isWorking, let root = sessionURL else {
+      if isWorking { status = "接片：等手上的事做完，再在胶片条上右键这几张「接片」" }
+      return
+    }
     let decoded = root.appendingPathComponent("Decoded", isDirectory: true)
     let made = ((try? FileManager.default.contentsOfDirectory(atPath: decoded.path)) ?? []).filter { $0.hasPrefix("Stitch-") }.count
     let out = Self.unused(decoded.appendingPathComponent(String(format: "Stitch-%03d.tif", made + 1)))
@@ -129,12 +130,24 @@ extension AppModel {
     }
   }
 
+  /// The frames `ids` in the order shot: a row 接片拍 shot by its tiles' numbers, wherever they were
+  /// moved to in the roll (roll 1153's 10 and 11, a row's second tile dragged before its first);
+  /// any others in the roll's order, which is the order they came in.
+  static func inOrderShot(_ frames: [FilmFrame], _ ids: [UUID]) -> [FilmFrame] {
+    let wanted = Set(ids)
+    let chosen = frames.filter { wanted.contains($0.id) }
+    guard let group = chosen.first?.tile?.group, chosen.allSatisfy({ $0.tile?.group == group }),
+      Set(chosen.compactMap(\.tile?.index)).count == chosen.count
+    else { return chosen }
+    return chosen.sorted { ($0.tile?.index ?? 0) < ($1.tile?.index ?? 0) }
+  }
+
   /// The stitched picture at `url` as a frame in place of the tiles `ids`, where the first of them
-  /// was: it keeps the first's settings (its film, base, balance and grading), read through the
+  /// in the roll was: it keeps the first's settings (its film, base, balance and grading), read through the
   /// tiles' crosstalk; where something was picked on the first tile no longer holds on it.
   func addStitched(_ url: URL, tiles ids: [UUID], report: Stitch.Report) {
     let tiles = ids.compactMap { id in frames.first { $0.id == id } }
-    guard let first = tiles.first, let at = frames.firstIndex(where: { $0.id == first.id }) else {
+    guard let first = tiles.first, let at = tiles.compactMap({ t in frames.firstIndex { $0.id == t.id } }).min() else {
       status = "接片已写好（\(url.lastPathComponent)），但所选的画面已经不在卷里"
       return
     }

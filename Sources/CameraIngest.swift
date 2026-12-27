@@ -268,6 +268,8 @@ extension AppModel {
     if sensor && pictureArea == nil { measurePictureAreas() }
     // The base's balance for the camera page, while the light is set.
     if linear { updateLastShotBalance(f.id) }
+    // The last tile of a film in: stitched at once, once its padded lines are known.
+    if tileShoot != nil && !(sensor && pictureArea == nil) { stitchIfFull() }
   }
   /// The frames read from the sensor whose padded lines are not known yet (a roll's from before
   /// 0.26.19, a pixel-shift composite): looked for off the main thread, about 60 ms a file, then
@@ -279,19 +281,23 @@ extension AppModel {
     DispatchQueue.global(qos: .utility).async {
       let found = pending.compactMap { id, path in SensorMargin.pictureArea(ofTIFF: URL(fileURLWithPath: path)).map { (id, $0) } }
       DispatchQueue.main.async {
-        guard self.sessionURL == project, !found.isEmpty else { return }
-        var cropped = false
-        for (id, area) in found {
-          guard let i = self.frames.firstIndex(where: { $0.id == id }), self.frames[i].pictureArea == nil else { continue }
-          let before = self.frames[i].rect
-          self.frames[i].pictureArea = area
-          cropped = cropped || self.frames[i].rect != before
+        guard self.sessionURL == project else { return }
+        if !found.isEmpty {
+          var cropped = false
+          for (id, area) in found {
+            guard let i = self.frames.firstIndex(where: { $0.id == id }), self.frames[i].pictureArea == nil else { continue }
+            let before = self.frames[i].rect
+            self.frames[i].pictureArea = area
+            cropped = cropped || self.frames[i].rect != before
+          }
+          if cropped {
+            self.refresh()
+            self.updateThumbnails()
+          }
+          self.saveProject()
         }
-        if cropped {
-          self.refresh()
-          self.updateThumbnails()
-        }
-        self.saveProject()
+        // A film's last tile waited for this (`addCapturedFrame`).
+        self.stitchIfFull()
       }
     }
   }

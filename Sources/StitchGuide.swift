@@ -58,7 +58,7 @@ enum StitchGuide {
   ]
   /// How to put them together, one step a line.
   static let stitching = [
-    "拍完一格按「接片」，就接着拍下一格；也可以先不接，以后在胶片条上右键这一格的任意一张「接片」。没用接片拍拍的，⌘ 或 ⇧ 连选这几张再右键。",
+    "用接片拍时，拍满一格就自动接成一张，接着拍下一格；不想马上接，⌘Z 撤销那次接片，以后在胶片条上右键这一格的任意一张「接片」。没用接片拍拍的，⌘ 或 ⇧ 连选这几张再右键。",
     "接好的一张换掉这几张，沿用第一张的调整；⌘Z 撤销，原来的文件不动。",
   ]
   /// How the app puts them together, and what it can put together: behind ⓘ.

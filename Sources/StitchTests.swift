@@ -165,6 +165,40 @@ enum StitchTests {
     let straight = Stitch.align(ga, gb, lens: nil)
     try check(straight.map { abs($0.lens) * 288 < 0.3 } == true, "a lens without one is measured as none")
 
+    // A thin overlap that looks alike only at a glance (roll 1153's 10 and 11): the left tenth of
+    // one and the right tenth of the other carry the same coarse pattern (a value to each 3×3
+    // block) under opposite fine grains, which cancel when shrunk, so the coarse search puts that
+    // tenth first; fitted in detail it does not hold, and the true place, a third along on a fine
+    // grain, is kept.
+    func grain(_ x: Int, _ y: Int, _ seed: UInt64) -> Float {
+      var z = (UInt64(bitPattern: Int64(x)) &* 0x9E3779B97F4A7C15) ^ (UInt64(bitPattern: Int64(y)) &* 0xBF58476D1CE4E5B9) ^ seed
+      z = (z ^ (z >> 31)) &* 0x94D049BB133111EB
+      z ^= z >> 29
+      return Float((Double(z >> 11) + 0.5) / Double(1 << 53))
+    }
+    func gauss(_ x: Int, _ y: Int, _ seed: UInt64) -> Float {
+      Float((-2 * log(Double(grain(x, y, seed)))).squareRoot() * cos(2 * .pi * Double(grain(x, y, seed &+ 77))))
+    }
+    func lookalike(shift: Int, band: ClosedRange<Int>, sign: Float, seed: UInt64) -> Stitch.Plane {
+      var v = [Float](repeating: 0, count: w * h)
+      let c: [Float] = [1, 1, -2]
+      for j in 0..<h { for i in 0..<w {
+        var value = 2 * grain(i + shift, j, 3) - 1
+        if band.contains(i) {
+          value = 1.5 * gauss((i - band.lowerBound) / 3, j / 3, 5) + sign * 2 * c[i % 3] * c[j % 3]
+        }
+        v[j * w + i] = value + 0.19 * gauss(i, j, seed)
+      } }
+      return Stitch.Plane(width: w, height: h, v: v)
+    }
+    let thinA = lookalike(shift: 0, band: 0...47, sign: 1, seed: 21), thinB = lookalike(shift: 300, band: 432...479, sign: -1, seed: 22)
+    let places = Stitch.coarse(Stitch.detail(Stitch.shrink(thinA, 3), radius: 3), Stitch.detail(Stitch.shrink(thinB, 3), radius: 3))
+    let thinFound = Stitch.align(thinA, thinB, lens: 0)
+    let placesSaid = places.map { "(\($0.dx), \($0.dy)) \(String(format: "%.3f", $0.r))" }.joined(separator: ", ")
+    try check(places.first?.dx == -144 && places.contains { $0.dx == 100 && $0.dy == 0 }
+      && thinFound.map { abs($0.rigid.x - 300) < 0.05 && abs($0.rigid.y) < 0.05 && $0.overlap > 0.2 } == true,
+      String(format: "a thin overlap that agrees best when shrunk but not in detail loses to the true place: (%.2f, %.2f) for (300, 0), %.0f%% of it fitted; coarse places %@", thinFound?.rigid.x ?? -1, thinFound?.rigid.y ?? -1, (thinFound?.overlap ?? 0) * 100, placesSaid))
+
     // Three tiles in files, under the copy light, the third shot brighter: put together pixel for
     // pixel into the scene as it is, the light taken out and the levels one, read through the
     // crosstalk alone.
@@ -386,25 +420,28 @@ enum StitchTests {
       "the bar says what to do: \(saidGood.text) / \(saidThin.text) / \(saidLost.text) / \(saidBack.text)")
 
     // In a roll: tiles come in while 接片拍 is on, each marked as the film's next; 先不接 goes on to
-    // the next film, its tiles another's. One tile of the first chosen alone stands for its row;
-    // the bar's 接片 for the second, asked while the first is stitched, waits its turn.
+    // the next film, its tiles another's. One tile of the first chosen alone stands for its row; a
+    // film shot full is stitched at once, waiting its turn while the first is stitched, and the
+    // next film begins.
     let before = model.frames.count
     model.tileShoot = TileShoot(planned: StitchGuide.shots(for: .six7))
-    func shootRow(_ name: String) throws -> [UUID] {
-      for (k, t) in tiles.enumerated() {
+    func shootTiles(_ name: String, _ range: Range<Int>) throws -> [UUID] {
+      for k in range {
         let url = rollDecoded.appendingPathComponent("\(name)\(k + 1).tif")
-        try FileManager.default.copyItem(at: t.url, to: url)
+        try FileManager.default.copyItem(at: tiles[k].url, to: url)
         model.addCapturedFrame(url, original: url, linear: true, sensor: true, pictureArea: .full)
         if let i = model.frames.indices.last { model.frames[i].flatField = light }
       }
-      return Array(model.frames.suffix(3).map(\.id))
+      return Array(model.frames.suffix(range.count).map(\.id))
     }
     let filmA = model.tileShoot?.group
-    var rowA = try shootRow("A")
+    // One more planned than shot: the film stays open.
+    model.planTiles(4)
+    var rowA = try shootTiles("A", 0..<3)
     let marksA = rowA.compactMap { id in model.frames.first { $0.id == id }?.tile }
     try check(marksA.map(\.index) == [1, 2, 3] && marksA.allSatisfy { $0.group == filmA } && model.tileShoot?.tiles == rowA
-      && model.tileShoot?.done == true && model.tileShoot?.shot == 3,
-      "tiles shot in 接片拍 are marked as one film's, numbered in the order shot, and the film is done at the third of the three 6×7 takes")
+      && model.tileShoot?.done == false && model.tileShoot?.shot == 3 && !model.stitching,
+      "tiles shot in 接片拍 are marked as one film's, numbered in the order shot; with a fourth planned the film is not full yet")
     // The last shot again: deleted, it drops out of its film, and the one shot in its place takes its turn.
     model.remove(rowA[2])
     let pruned = model.tileShoot.map { $0.tiles == Array(rowA[0...1]) && $0.shot == 2 && !$0.done } == true
@@ -413,36 +450,57 @@ enum StitchTests {
     model.addCapturedFrame(redo, original: redo, linear: true, sensor: true, pictureArea: .full)
     if let i = model.frames.indices.last { model.frames[i].flatField = light }
     rowA[2] = model.frames.last?.id ?? rowA[2]
-    try check(pruned && model.tileShoot?.tiles == rowA && model.tileShoot?.done == true && model.frames.last?.tile == TileMark(group: filmA!, index: 3),
+    try check(pruned && model.tileShoot?.tiles == rowA && model.tileShoot?.done == false && model.frames.last?.tile == TileMark(group: filmA!, index: 3) && !model.stitching,
       "a tile deleted to be shot again drops out of its film, and the one shot in its place takes its turn")
     let bar = NSHostingView(rootView: TileShootBar(m: model, camera: model.camera, follow: model.tileFollow).frame(width: 760))
     bar.layoutSubtreeIfNeeded()
     try check(bar.fittingSize.height > 30 && bar.fittingSize.height < 120, "接片拍's bar lays out over the controls: \(Int(bar.fittingSize.width))×\(Int(bar.fittingSize.height))")
     model.nextTileFilm()
     let filmB = model.tileShoot?.group
-    let rowB = try shootRow("B")
-    try check(filmB != filmA && model.tileShoot?.tiles == rowB && model.tileShoot?.planned == 3 && model.tileRow(model.frames[before]).map(\.id) == rowA,
+    model.planTiles(3)
+    let firstOfB = try shootTiles("B", 0..<2)
+    try check(filmB != filmA && model.tileShoot?.tiles == firstOfB && model.tileShoot?.planned == 3 && model.tileRow(model.frames[before]).map(\.id) == rowA
+      && !model.stitching,
       "先不接，拍下一格: the next film's tiles are another row, the first's kept as they were")
     model.selectedID = rowA[1]
     model.alsoSelected = []
     let standsFor = model.stitchChoice.map(\.id)
     model.stitchRow(of: rowA[1])
     let firstGoing = model.stitching && model.selectionIDs == Set(rowA)
-    model.stitchShotTiles()
+    // The third of three in: the film is full, and stitched as it comes in, after the first.
+    let rowB = firstOfB + (try shootTiles("B", 2..<3))
     let queued = model.stitchesWaiting.count == 1 && model.status.contains("排在上一格后面")
-    let nextFilm = model.tileShoot.map { $0.group != filmB && $0.tiles.isEmpty && $0.planned == 3 } == true
+    let nextFilm = model.tileShoot.map { $0.group != filmB && $0.tiles.isEmpty && $0.planned == 3 && $0.stitchedBefore == 3 } == true
+    let toldNext = model.tileShoot.map { TileAdvice.of($0, offset: nil, lost: false, stepMM: nil).text } ?? ""
     for _ in 0..<1200 where model.stitching || !model.stitchesWaiting.isEmpty { settle() }
     let rowsMade = model.frames.filter { $0.stitch != nil && $0.tile == nil }.compactMap { $0.sourcePath.map { URL(fileURLWithPath: $0).lastPathComponent } }
-    try check(standsFor == rowA && firstGoing && queued && nextFilm && model.frames.count == before + 2 && !model.frames.contains { $0.tile != nil }
-      && rowsMade.suffix(2) == ["Stitch-003.tif", "Stitch-004.tif"]
+    try check(standsFor == rowA && firstGoing && queued && nextFilm && toldNext.contains("上一格的 3 张") && model.frames.count == before + 2
+      && !model.frames.contains { $0.tile != nil } && rowsMade.suffix(2) == ["Stitch-003.tif", "Stitch-004.tif"]
       && model.frames.last?.stitch?.tiles == ["B1.tif", "B2.tif", "B3.tif"],
-      "one tile of a row chosen alone stands for its row; the second row's 接片, asked while the first is stitched, waits its turn and the next film begins: \(rowsMade)")
+      "one tile of a row chosen alone stands for its row; a film shot full is stitched at once, after the row being stitched, and the next film begins: \(rowsMade) / \(toldNext)")
     edits.undo()
     let returned = model.frames.suffix(3)
     try check(returned.map(\.id) == rowB && returned.compactMap(\.tile).map(\.index) == [1, 2, 3] && returned.allSatisfy { $0.tile?.group == filmB },
       "⌘Z brings a row's tiles back still marked as its film's")
     let kept = try JSONDecoder().decode(FilmFrame.self, from: JSONEncoder().encode(returned.first!))
     try check(kept.tile == returned.first?.tile, "a tile's mark is kept with the roll")
+    // A row's last tile dragged before its first in the roll (roll 1153's 10 and 11): stitched in
+    // the order shot all the same, the frame where the first of them now is.
+    model.moveFrame(rowB[2], to: rowB[0])
+    let movedAt = model.frames.firstIndex { $0.id == rowB[2] }, firstAt = model.frames.firstIndex { $0.id == rowB[0] }, framesThen = model.frames.count
+    model.stitch(rowB)
+    for _ in 0..<1200 where model.stitching { settle() }
+    try check(movedAt.map { $0 + 1 } == firstAt && model.frames.count == framesThen - 2
+      && movedAt.map { model.frames[$0].stitch?.tiles == ["B1.tif", "B2.tif", "B3.tif"] } == true,
+      "a row 接片拍 shot, its last tile dragged before its first in the roll, is stitched in the order shot: \(model.status)")
+    // Fewer planned with − down to those shot fills the film too.
+    let fewer = try shootTiles("C", 0..<2)
+    let openAtTwo = model.tileShoot?.tiles == fewer && !model.stitching
+    model.planTiles(2)
+    let fewerGoing = model.stitching && model.tileShoot?.tiles.isEmpty == true
+    for _ in 0..<1200 where model.stitching { settle() }
+    try check(openAtTwo && fewerGoing && model.frames.last?.stitch?.tiles == ["C1.tif", "C2.tif"],
+      "− down to the tiles shot fills the film, and it is stitched at once")
     model.endTileShoot()
   }
 }
