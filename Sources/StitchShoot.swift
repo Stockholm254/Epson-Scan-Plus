@@ -60,9 +60,13 @@ final class TileFollower: ObservableObject {
 extension AppModel {
   static let tileQueue = DispatchQueue(label: "epscan.tiles", qos: .userInitiated)
 
+  /// What the roll's copies take in across the film, for 接片拍 and its guide: the whole width with
+  /// the edge print when the roll is set to 带片边.
+  var stitchTake: StitchGuide.Take { filmEdges == .rebate ? .film : .picture }
+
   func startTileShoot() {
     guard tileShoot == nil else { return }
-    tileShoot = TileShoot(planned: StitchGuide.shots(for: format))
+    tileShoot = TileShoot(planned: StitchGuide.shots(for: format, stitchTake))
     (tileGreys, tilePressed) = ([:], [])
     tileFollow.clear()
     tileFollowing = camera.$live.receive(on: DispatchQueue.main).sink { [weak self] in self?.followTiles($0) }
@@ -298,7 +302,7 @@ struct TileShootBar: View {
   @ObservedObject var follow: TileFollower
   var body: some View {
     if let t = m.tileShoot {
-      let row = StitchGuide.row(for: m.format), aim = row?.aim(shots: t.planned) ?? .any
+      let row = StitchGuide.row(for: m.format, m.stitchTake), aim = row?.aim(shots: t.planned) ?? .any
       let advice = TileAdvice.of(t, offset: follow.offset, lost: follow.lost, aim: aim, shooting: camera.awaitingPicture, magnified: camera.magnification != 0)
       HStack(alignment: .center, spacing: 14) {
         TileBoxes(planned: t.planned, shot: t.shot, arrived: t.tiles.count)
@@ -306,7 +310,7 @@ struct TileShootBar: View {
           HStack(spacing: 8) {
             Text(t.done ? "接片拍 · \(t.tiles.count) 张拍好" : "接片拍 · 第 \(min(t.shot + 1, t.planned)) / \(t.planned) 张")
               .font(.system(size: 12, weight: .semibold))
-            if let row, let step = aim.stepMM { Text("\(row.name) · 每次挪约 \(StitchGuide.mm(step))").font(.system(size: 11)).foregroundStyle(.secondary) }
+            if let row, let step = aim.stepMM { Text("\(row.name)\(row.take == .film ? " · 带边字" : "") · 每次挪约 \(StitchGuide.mm(step))").font(.system(size: 11)).foregroundStyle(.secondary) }
             if camera.autofocusMode && !camera.focusLocked && !t.done {
               Label("焦点没锁：按 AF（空格）锁住，几张的焦点才一样", systemImage: "lock.open")
                 .font(.system(size: 11)).foregroundStyle(Hardware.amberText).lineLimit(1)
