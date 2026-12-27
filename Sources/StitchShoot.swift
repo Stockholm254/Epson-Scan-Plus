@@ -238,12 +238,12 @@ struct TileAdvice: Equatable {
     case .down: return "下"
     }
   }
-  /// For the tiles shot so far and where the live view lies against the last; `stepMM` the move
-  /// the guide's table gives the roll's format.
+  /// For the tiles shot so far and where the live view lies against the last; `aim` what the roll's
+  /// format in as many shots asks of each move (`StitchGuide.Row.aim`).
   /// `shooting`: the camera still taking or sending the last press's pictures, the film to stay
   /// where it is (a pixel-shift group takes some 19 seconds).
-  static func of(_ t: TileShoot, offset: TileOffset?, lost: Bool, stepMM: Double?, shooting: Bool = false, magnified: Bool = false) -> TileAdvice {
-    let about = stepMM.map { "（约 \(StitchGuide.mm($0))）" } ?? ""
+  static func of(_ t: TileShoot, offset: TileOffset?, lost: Bool, aim: StitchGuide.Aim = .any, shooting: Bool = false, magnified: Bool = false) -> TileAdvice {
+    let about = aim.stepMM.map { "（约 \(StitchGuide.mm($0))）" } ?? ""
     if let note = t.note { return TileAdvice(text: note, tone: .bad) }
     if t.shot == 0 {
       let before = t.stitchedBefore.map { "上一格的 \($0) 张拍满了，已经在接（状态栏里看进度，⌘Z 撤销）。下一格：" } ?? ""
@@ -258,14 +258,14 @@ struct TileAdvice: Equatable {
     let way = t.way.map { "让画面往\(wayName($0))走" } ?? "往一个方向挪"
     if magnified { return TileAdvice(text: "对焦放大时看不出和第 \(last) 张重叠多少：回到 1× 再挪底片") }
     if lost {
-      return TileAdvice(text: "取景里找不到第 \(last) 张了：挪过头了，往回挪，留下三分之一左右和它重叠", tone: .bad)
+      return TileAdvice(text: "取景里找不到第 \(last) 张了：挪过头了，往回挪，留下\(aim.words)和它重叠", tone: .bad)
     }
     guard let o = offset else {
-      return TileAdvice(text: "底片\(way)，和第 \(last) 张重叠三分之一左右\(about)，再拍第 \(next) 张")
+      return TileAdvice(text: "底片\(way)，和第 \(last) 张重叠\(aim.words)\(about)，再拍第 \(next) 张")
     }
     let shared = Int((o.overlap * 100).rounded()), across = o.horizontal ? "上下" : "左右"
     if o.along < AppModel.tileStill {
-      return TileAdvice(text: "还没挪：底片\(way)，和第 \(last) 张重叠三分之一左右\(about)")
+      return TileAdvice(text: "还没挪：底片\(way)，和第 \(last) 张重叠\(aim.words)\(about)")
     }
     if let w = t.way, o.way != w {
       return TileAdvice(text: "方向反了：和上一次一样，\(way)", tone: .bad, gauge: true)
@@ -274,13 +274,18 @@ struct TileAdvice: Equatable {
       return TileAdvice(text: "\(across)错开了画面的 \(Int((o.across * 100).rounded()))%：把底片扶正，错开不超过八分之一", tone: .bad, gauge: true)
     }
     let crooked = o.across > 1.0 / 16 ? "；\(across)有点错开" : ""
-    if o.overlap < 0.2 {
+    if o.overlap < StitchGuide.Aim.least {
+      return TileAdvice(text: "重叠 \(shared)%：太少，接不上，往回挪到\(aim.words)", tone: .bad, gauge: true)
+    }
+    if o.overlap < aim.good.lowerBound {
       return TileAdvice(text: "重叠 \(shared)%：能接，往回一点更稳\(crooked)", tone: .warn, gauge: true)
     }
-    if o.overlap <= 0.5 {
+    if o.overlap <= aim.good.upperBound {
       return TileAdvice(text: "重叠 \(shared)%：正好，可以拍第 \(next) 张\(crooked)", tone: crooked.isEmpty ? .good : .warn, gauge: true)
     }
-    return TileAdvice(text: "重叠 \(shared)%：再挪一点，三分之一左右就够\(about)\(crooked)", gauge: true)
+    // Moved too little to the last shot, the picture's other end is left out.
+    let end = next == t.planned && aim.stepMM != nil ? "，不然画面的另一头拍不全" : ""
+    return TileAdvice(text: "重叠 \(shared)%：再挪一点，到\(aim.words)\(about)\(end)\(crooked)", gauge: true)
   }
 }
 
@@ -293,15 +298,15 @@ struct TileShootBar: View {
   @ObservedObject var follow: TileFollower
   var body: some View {
     if let t = m.tileShoot {
-      let row = StitchGuide.rows.first { $0.format == m.format }
-      let advice = TileAdvice.of(t, offset: follow.offset, lost: follow.lost, stepMM: row?.step, shooting: camera.awaitingPicture, magnified: camera.magnification != 0)
+      let row = StitchGuide.row(for: m.format), aim = row?.aim(shots: t.planned) ?? .any
+      let advice = TileAdvice.of(t, offset: follow.offset, lost: follow.lost, aim: aim, shooting: camera.awaitingPicture, magnified: camera.magnification != 0)
       HStack(alignment: .center, spacing: 14) {
         TileBoxes(planned: t.planned, shot: t.shot, arrived: t.tiles.count)
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 8) {
             Text(t.done ? "接片拍 · \(t.tiles.count) 张拍好" : "接片拍 · 第 \(min(t.shot + 1, t.planned)) / \(t.planned) 张")
               .font(.system(size: 12, weight: .semibold))
-            if let row { Text("\(row.name) · 每次挪约 \(StitchGuide.mm(row.step))").font(.system(size: 11)).foregroundStyle(.secondary) }
+            if let row, let step = aim.stepMM { Text("\(row.name) · 每次挪约 \(StitchGuide.mm(step))").font(.system(size: 11)).foregroundStyle(.secondary) }
             if camera.autofocusMode && !camera.focusLocked && !t.done {
               Label("焦点没锁：按 AF（空格）锁住，几张的焦点才一样", systemImage: "lock.open")
                 .font(.system(size: 11)).foregroundStyle(Hardware.amberText).lineLimit(1)
@@ -310,7 +315,7 @@ struct TileShootBar: View {
           Text(advice.text).font(.system(size: 12)).foregroundStyle(Self.colour(advice.tone))
             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(advice.text)
-          if advice.gauge, let o = follow.offset { OverlapGauge(overlap: o.overlap).frame(width: 260, height: 12) }
+          if advice.gauge, let o = follow.offset { OverlapGauge(overlap: o.overlap, good: aim.good).frame(width: 260, height: 12) }
         }.frame(maxWidth: .infinity, alignment: .leading)
         if t.done {
           Button("接片（\(m.tilesOfShoot().count) 张）") { m.stitchShotTiles() }.glassAction(on: true)
@@ -363,19 +368,21 @@ struct TileBoxes: View {
   }
 }
 
-/// How much the live view shares with the last tile, on a scale from none to all, the third or so
-/// to aim for marked green.
+/// How much the live view shares with the last tile, on a scale from none to all, what to aim for
+/// marked green.
 struct OverlapGauge: View {
   let overlap: Double
+  let good: ClosedRange<Double>
   var body: some View {
     GeometryReader { g in
       let w = g.size.width, h = g.size.height
       ZStack(alignment: .leading) {
         Capsule().fill(Color.primary.opacity(0.1)).frame(height: 4).offset(y: 0)
-        // Too little to be found, enough, the aim, more than needed.
-        Rectangle().fill(Color.red.opacity(0.35)).frame(width: w * 0.13, height: 4)
-        Rectangle().fill(Hardware.amber.opacity(0.35)).frame(width: w * 0.07, height: 4).offset(x: w * 0.13)
-        Rectangle().fill(Color.green.opacity(0.45)).frame(width: w * 0.3, height: 4).offset(x: w * 0.2)
+        // Too little to stitch, enough, the aim, more than needed.
+        let least = StitchGuide.Aim.least
+        Rectangle().fill(Color.red.opacity(0.35)).frame(width: w * least, height: 4)
+        Rectangle().fill(Hardware.amber.opacity(0.35)).frame(width: w * max(0, good.lowerBound - least), height: 4).offset(x: w * least)
+        Rectangle().fill(Color.green.opacity(0.45)).frame(width: w * (good.upperBound - good.lowerBound), height: 4).offset(x: w * good.lowerBound)
         Circle().fill(Color.primary).frame(width: h - 2, height: h - 2)
           .offset(x: min(max(w * overlap - (h - 2) / 2, 0), w - h + 2))
       }.frame(height: h)

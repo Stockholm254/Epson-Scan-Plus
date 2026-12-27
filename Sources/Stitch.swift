@@ -762,7 +762,7 @@ extension Stitch {
     func start(_ k: Int) -> Double { alongX ? edges[k].left : edges[k].top }
     func end(_ k: Int) -> Double { alongX ? edges[k].right : edges[k].bottom }
     for (a, b) in zip(order, order.dropFirst()) where start(b) > end(a) - 8 {
-      throw DeskError.message("第 \(min(a, b) + 1) 张和第 \(max(a, b) + 1) 张之间没有重叠：每张要和下一张重叠一段（最好三分之一）")
+      throw DeskError.message("第 \(min(a, b) + 1) 张和第 \(max(a, b) + 1) 张之间没有重叠：每张要和下一张重叠一段（至少十分之一）")
     }
     let alongStart = start(order[0]).rounded(.up), alongEnd = end(order[order.count - 1]).rounded(.down)
     let acrossStart = (alongX ? edges.map(\.top).max()! : edges.map(\.left).max()!).rounded(.up)
@@ -1008,7 +1008,7 @@ extension Stitch {
       if let a = previous {
         progress("接片：找第 \(k) 和第 \(k + 1) 张的重叠…")
         guard let m = align(a, g, lens: nil) else {
-          throw DeskError.message("第 \(k) 张和第 \(k + 1) 张找不到重叠：要按拍的顺序选，每张和下一张重叠一段（最好三分之一）")
+          throw DeskError.message("第 \(k) 张和第 \(k + 1) 张找不到重叠：要按拍的顺序选，每张和下一张重叠一段（至少十分之一）")
         }
         first.append(m)
       }

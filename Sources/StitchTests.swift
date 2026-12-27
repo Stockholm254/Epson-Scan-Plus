@@ -359,12 +359,17 @@ enum StitchTests {
     try check(atOnce && model.frames.count == 2 && model.frames.first?.sourcePath?.hasSuffix("Stitch-002.tif") == true,
       "once the guide has been gone through, 接片 stitches at once")
 
-    // The guide's table: a third of each shot over the last, at about 0.6.
-    let plan = StitchGuide.rows.map { "\($0.name) \($0.shots) \(Int($0.step.rounded()))" }
-    try check(plan == ["6×4.5 2 6", "6×6 2 20", "6×7 3 17", "6×9 3 24", "6×12 4 25", "6×17 6 26"]
-      && StitchGuide.rows.allSatisfy { $0.shots == 1 || ($0.overlap >= 1.0 / 3 - 1e-9 && $0.overlap < 0.9) }
-      && !StitchGuide.rows[0].worthIt && StitchGuide.rows[1...].allSatisfy(\.worthIt) && abs(StitchGuide.fieldMM - 40) < 1e-9,
-      "the guide's shots and steps for each format: \(plan.joined(separator: ", "))")
+    // The guide's formats, up to 6×7 (the user's word, 2026-12-26): the fewest shots that leave 15%
+    // shared, so 6×7 in two; 6×9 not shown, but planned in the three it takes. One shot of the
+    // whole is with the camera turned the way that takes it in larger: 6×7 and 6×9 at 0.4 as 6×6.
+    let plan = StitchGuide.rows.map { "\($0.name) \($0.shots) \(StitchGuide.mm($0.step)) \(String(format: "%.2f", $0.gain))" }
+    let nine = StitchGuide.row(for: .six9)
+    try check(plan == ["6×4.5 2 5.5 mm 1.14", "6×6 2 20 mm 1.50", "6×7 2 33.5 mm 1.50"]
+      && StitchGuide.rows.allSatisfy { $0.shots == 1 || ($0.overlap >= StitchGuide.leastPlanned && $0.overlap < 0.9) }
+      && !StitchGuide.rows[0].worthIt && StitchGuide.rows[1...].allSatisfy(\.worthIt) && abs(StitchGuide.fieldMM - 40) < 1e-9
+      && nine.map { $0.shots == 3 && $0.step == 24 && abs($0.gain - 1.5) < 1e-9 } == true
+      && [FilmFormat.six7, .six9, .medium, .mm135, .auto].map(StitchGuide.shots(for:)) == [2, 3, 2, 2, 2],
+      "the guide's shots, steps and detail for each format: \(plan.joined(separator: ", ")); 6×9 in \(nine?.shots ?? 0)")
 
     // 接片拍: the live view followed against the last tile under the copy light's fall-off, which
     // stays where it is as the film moves: found to within a hundredth of the frame, the film not
@@ -385,26 +390,30 @@ enum StitchTests {
     let downward = follow(200 - 0.03 * 360, 150 + 0.5 * 240, seed: 42)
     let unmoved = follow(200, 150, seed: 43)
     let thin = follow(200 + 0.84 * 360, 150, seed: 44)
+    let thinner = follow(200 + 0.88 * 360, 150, seed: 47)
     let past = follow(200 + 0.95 * 360, 150, seed: 45)
     let otherFilm = follow(200, 150, of: Scene(width: 1300, height: 720, seed: 99), seed: 46)
     try check(along.map { abs($0.dx + 0.62) < 0.01 && abs($0.dy + 0.04) < 0.01 && $0.way == .left && abs($0.overlap - 0.38) < 0.01 } == true
       && downward.map { abs($0.dx - 0.03) < 0.01 && abs($0.dy + 0.5) < 0.01 && $0.way == .up && abs($0.across - 0.03) < 0.01 } == true
       && unmoved.map { $0.along < AppModel.tileStill } == true && thin.map { abs($0.overlap - 0.16) < 0.01 } == true
+      && thinner.map { abs($0.overlap - 0.12) < 0.01 && $0.across < 0.01 } == true
       && past == nil && otherFilm == nil,
-      String(format: "接片拍 follows the film in the live view: %.3f, %.3f for −0.62, −0.04; %.3f, %.3f for 0.03, −0.5; a sixth still shared found, past it and another film not (%.0f ms a frame)",
-        along?.dx ?? 9, along?.dy ?? 9, downward?.dx ?? 9, downward?.dy ?? 9, spent / 6 * 1000))
+      String(format: "接片拍 follows the film in the live view: %.3f, %.3f for −0.62, −0.04; %.3f, %.3f for 0.03, −0.5; a sixth and an eighth still shared found, past it and another film not (%.0f ms a frame)",
+        along?.dx ?? 9, along?.dy ?? 9, downward?.dx ?? 9, downward?.dy ?? 9, spent / 7 * 1000)
+        + " " + [thin, thinner, past, otherFilm].map { $0.map { String(format: "%.3f, %.3f at %.2f", $0.dx, $0.dy, $0.score) } ?? "none" }.joined(separator: "; "))
 
     // What the bar says to do, for each way the film can lie against the last tile.
+    let six7 = StitchGuide.row(for: .six7)!
     var shoot = TileShoot(planned: 3)
-    let saidFirst = TileAdvice.of(shoot, offset: nil, lost: false, stepMM: 17)
+    let saidFirst = TileAdvice.of(shoot, offset: nil, lost: false, aim: six7.aim(shots: 3))
     shoot.shot = 1
     shoot.tiles = [UUID()]
     func advice(_ dx: Double, _ dy: Double, lost: Bool = false, shooting: Bool = false) -> TileAdvice {
-      TileAdvice.of(shoot, offset: TileOffset(dx: dx, dy: dy, score: 0.9), lost: lost, stepMM: 17, shooting: shooting)
+      TileAdvice.of(shoot, offset: TileOffset(dx: dx, dy: dy, score: 0.9), lost: lost, aim: six7.aim(shots: shoot.planned), shooting: shooting)
     }
     let saidStill = advice(-0.01, 0), saidGood = advice(-0.66, 0.01), saidThin = advice(-0.85, 0), saidLost = advice(0, 0, lost: true)
     let saidCrooked = advice(-0.6, 0.15), saidBusy = advice(-0.6, 0, shooting: true), saidMore = advice(-0.3, 0)
-    let saidMagnified = TileAdvice.of(shoot, offset: nil, lost: false, stepMM: 17, magnified: true)
+    let saidMagnified = TileAdvice.of(shoot, offset: nil, lost: false, aim: six7.aim(shots: 3), magnified: true)
     shoot.way = .left
     shoot.shot = 2
     shoot.tiles.append(UUID())
@@ -418,6 +427,16 @@ enum StitchTests {
       && saidBusy.text.contains("先别动底片") && saidMore.text.contains("再挪一点") && saidMagnified.text.contains("回到 1×") && saidBack.tone == .bad && saidBack.text.contains("方向反了") && saidBack.text.contains("往左")
       && saidDone.tone == .good && saidDone.text.contains("3 张都拍好了"),
       "the bar says what to do: \(saidGood.text) / \(saidThin.text) / \(saidLost.text) / \(saidBack.text)")
+
+    // 6×7 in two: a sixth shared is right, under a tenth cannot be stitched, and as much as three
+    // shots share would leave the picture's end out; 6×6 in two is moved half a shot.
+    shoot = TileShoot(planned: 2, shot: 1, tiles: [UUID()])
+    let two = [-0.02, -0.7, -0.83, -0.89, -0.92].map { advice($0, 0) }
+    let six6 = StitchGuide.row(for: .six6)!.aim(shots: 2)
+    try check(two[0].text.contains("约 33.5 mm") && two[1].text.contains("另一头拍不全") && two[2].tone == .good && two[3].tone == .warn && two[3].text.contains("能接")
+      && two[4].tone == .bad && two[4].text.contains("接不上") && six6.words == "一半左右" && six6.good.contains(0.5) && six6.good.contains(0.3)
+      && StitchGuide.row(for: .six9)!.aim(shots: 2) == .any,
+      "6×7 in two shots: \(two.map(\.text).joined(separator: " / "))")
 
     // In a roll: tiles come in while 接片拍 is on, each marked as the film's next; 先不接 goes on to
     // the next film, its tiles another's. One tile of the first chosen alone stands for its row; a
@@ -471,7 +490,7 @@ enum StitchTests {
     let rowB = firstOfB + (try shootTiles("B", 2..<3))
     let queued = model.stitchesWaiting.count == 1 && model.status.contains("排在上一格后面")
     let nextFilm = model.tileShoot.map { $0.group != filmB && $0.tiles.isEmpty && $0.planned == 3 && $0.stitchedBefore == 3 } == true
-    let toldNext = model.tileShoot.map { TileAdvice.of($0, offset: nil, lost: false, stepMM: nil).text } ?? ""
+    let toldNext = model.tileShoot.map { TileAdvice.of($0, offset: nil, lost: false).text } ?? ""
     for _ in 0..<1200 where model.stitching || !model.stitchesWaiting.isEmpty { settle() }
     let rowsMade = model.frames.filter { $0.stitch != nil && $0.tile == nil }.compactMap { $0.sourcePath.map { URL(fileURLWithPath: $0).lastPathComponent } }
     try check(standsFor == rowA && firstGoing && queued && nextFilm && toldNext.contains("上一格的 3 张") && model.frames.count == before + 2

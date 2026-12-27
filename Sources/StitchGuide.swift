@@ -10,51 +10,89 @@ enum StitchGuide {
   static let magnification = 36 / acrossMM
   /// The film along it one shot takes in: about 40 mm.
   static let fieldMM = 24 / magnification
-  /// What one format takes: the shots, how far the film moves between them (a third of each shot
-  /// overlapping the next), against the whole picture in one shot.
+  /// The least of each shot the next takes in again when the shots are planned: 接片 finds a tenth
+  /// (`Stitch.coarse`; real 6×6 tiles cut to share 10% still fit to within two pixels), and the
+  /// film is moved by hand.
+  static let leastPlanned = 0.15
+  /// The film taken in past either end of the picture, in millimetres.
+  static let endMM = 2.0
+
+  /// What one format takes: the fewest shots that leave `leastPlanned` shared, how far the film
+  /// moves between them, against the whole picture in one shot.
   struct Row: Identifiable {
     let name: String
     /// The picture's length along the film, in millimetres.
     let alongMM: Double
-    let format: FilmFormat?
+    let format: FilmFormat
     var id: String { name }
-    /// The film to take in along it: the picture and 2 mm either side.
-    var span: Double { alongMM + 4 }
-    var shots: Int { span <= fieldMM ? 1 : Int(((span - fieldMM) / (fieldMM * 2 / 3)).rounded(.up)) + 1 }
+    /// The film to take in along it: the picture and `endMM` either side.
+    var span: Double { alongMM + 2 * endMM }
+    var shots: Int { span <= fieldMM ? 1 : Int(((span - fieldMM) / (fieldMM * (1 - leastPlanned))).rounded(.up)) + 1 }
     /// How far to move the film between shots, in millimetres.
-    var step: Double { shots > 1 ? (span - fieldMM) / Double(shots - 1) : 0 }
+    var step: Double { step(shots: shots) }
+    func step(shots: Int) -> Double { shots > 1 ? (span - fieldMM) / Double(shots - 1) : 0 }
     /// How much of a shot the next one takes in again.
     var overlap: Double { shots > 1 ? 1 - step / fieldMM : 0 }
-    /// The magnification the whole picture would be shot at in one.
-    var single: Double { min(magnification, 24 / span) }
-    /// How many more of the camera's pixels a millimetre of film gets, stitched.
+    /// The magnification the whole picture is shot at in one, the camera turned the way that takes
+    /// it in larger: its long side across the film, or along it (6×7 and longer).
+    var single: Double { max(min(magnification, 24 / span), min(24 / acrossMM, 36 / span)) }
+    /// How many times the camera's pixels a millimetre of film gets, stitched.
     var gain: Double { magnification / single }
     /// Hardly more than one shot: not worth stitching.
     var worthIt: Bool { gain >= 1.2 }
+
+    /// What to aim for between two of `shots` shots.
+    func aim(shots: Int) -> Aim {
+      let step = step(shots: shots), shared = 1 - step / fieldMM
+      // Fewer than cover it: only the general word.
+      guard shots > 1, shared >= 0.1 else { return .any }
+      // Moved less than this each time, the shots end before the picture does.
+      let least = (alongMM + endMM - fieldMM) / Double(shots - 1)
+      return Aim(stepMM: step, overlap: shared, good: min(0.2, shared * 0.75)...max(shared, 1 - least / fieldMM))
+    }
   }
+
+  /// What the film's move from one shot to the next should leave shared.
+  struct Aim: Equatable {
+    /// How far to move it, in millimetres, where the format says.
+    var stepMM: Double?
+    var overlap: Double
+    /// The shares that will do.
+    var good: ClosedRange<Double>
+    /// For a film of no known length.
+    static let any = Aim(stepMM: nil, overlap: 1.0 / 3, good: 0.2...0.5)
+    /// Under this 接片 does not look for it.
+    static let least = 0.1
+    /// 「一半左右」, 「三分之一左右」, 「 16% 左右」 (a space before the figure, as it follows words).
+    var words: String {
+      switch overlap {
+      case 0.47...0.53: return "一半左右"
+      case 0.31...0.36: return "三分之一左右"
+      default: return " \(Int((overlap * 100).rounded()))% 左右"
+      }
+    }
+  }
+
+  /// The formats the guide shows: up to 6×7 for now (the user's word, 2026-12-26).
   static let rows = [
     Row(name: "6×4.5", alongMM: 41.5, format: .six45),
     Row(name: "6×6", alongMM: 56, format: .six6),
     Row(name: "6×7", alongMM: 69.5, format: .six7),
-    Row(name: "6×9", alongMM: 84, format: .six9),
-    Row(name: "6×12", alongMM: 112, format: nil),
-    Row(name: "6×17", alongMM: 168, format: nil),
   ]
-  /// The row of a roll's format, else 6×7's as the example.
-  static func row(for format: FilmFormat) -> Row { rows.first { $0.format == format } ?? rows[2] }
-  /// How many 接片拍 plans for a roll's format: its row's, three for 120 of no length given, two
-  /// for anything else.
-  static func shots(for format: FilmFormat) -> Int {
-    if let row = rows.first(where: { $0.format == format }) { return max(2, row.shots) }
-    return format == .medium ? 3 : 2
-  }
-  static func mm(_ v: Double) -> String { "\(Int(v.rounded())) mm" }
+  /// 6×9 is not shown, but a roll can be it, and two shots would leave its end out: 接片拍 plans it.
+  static let longer = Row(name: "6×9", alongMM: 84, format: .six9)
+  /// The row of a roll's format; nil for 135, 自动 and 120 of no length given.
+  static func row(for format: FilmFormat) -> Row? { (rows + [longer]).first { $0.format == format } }
+  /// How many 接片拍 plans for a roll's format: its row's, and two for anything else.
+  static func shots(for format: FilmFormat) -> Int { max(2, row(for: format)?.shots ?? 2) }
+  /// To the half millimetre: 「33.5 mm」, 「20 mm」.
+  static func mm(_ v: Double) -> String { String(format: "%g mm", (v * 2).rounded() / 2) }
 
   /// How to shoot them, one step a line.
   static let shooting = [
     "相机和灯都不动，只挪底片。相机的长边横跨 120 的片宽：60 mm 对 36 mm，约 0.6 倍。",
     "在 ① 按「接片拍」，App 一张张带着拍：取景上标出和上一张重叠的部分，说重叠了多少、该往哪挪；焦点一直锁着，像素位移不再变。",
-    "从画面的一头拍起，每次往同一个方向挪，和上一张重叠三分之一左右，上下别错开。",
+    "从画面的一头拍起，往同一个方向挪图上写的距离，上下别错开。和上一张至少重叠十分之一，再少就接不上。",
   ]
   /// How to put them together, one step a line.
   static let stitching = [
@@ -82,7 +120,6 @@ struct StitchGuideSheet: View {
   let showing: StitchGuideShowing
   @Environment(\.dismiss) private var dismiss
   var body: some View {
-    let example = StitchGuide.row(for: m.format)
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 3) {
         Text("接片").font(.system(size: 15, weight: .semibold))
@@ -100,17 +137,10 @@ struct StitchGuideSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.orange.opacity(0.12)))
       }
-      HStack(alignment: .top, spacing: 22) {
-        VStack(alignment: .leading, spacing: 8) {
-          StitchTilesPicture(row: example).frame(width: 320, height: 118)
-          Text("相机不动，底片每次往左挪约 \(StitchGuide.mm(example.step))（\(example.name)，\(example.shots) 张）")
-            .font(.system(size: 11)).foregroundStyle(.secondary)
-          table(highlight: m.format)
-        }.frame(width: 320)
-        VStack(alignment: .leading, spacing: 12) {
-          steps("拍", StitchGuide.shooting, from: 1)
-          steps("接", StitchGuide.stitching, from: StitchGuide.shooting.count + 1)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+      StitchMap(format: m.format)
+      HStack(alignment: .top, spacing: 26) {
+        steps("拍", StitchGuide.shooting, from: 1).frame(maxWidth: .infinity, alignment: .leading)
+        steps("接", StitchGuide.stitching, from: StitchGuide.shooting.count + 1).frame(maxWidth: .infinity, alignment: .leading)
       }
       HStack(spacing: 8) {
         HStack(spacing: 4) {
@@ -147,72 +177,149 @@ struct StitchGuideSheet: View {
       }
     }
   }
+}
 
-  /// Each format's shots at about 0.6, a third overlapping, against the whole picture in one shot;
-  /// the roll's own format marked.
-  func table(highlight: FilmFormat) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text("每种画幅拍几张（约 0.6 倍、重叠三分之一）").font(.system(size: 11, weight: .medium))
-      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 3) {
-        GridRow {
-          ForEach(["画幅", "拍几张", "每次挪", "细节比一张拍下"], id: \.self) {
-            Text($0).font(.system(size: 10)).foregroundStyle(.secondary)
-          }
-        }
+/// The formats side by side on one scale, each a piece of film with the shots that take its picture
+/// in, numbered, what each shares with the last lighter; and one shot by itself, with its size.
+struct StitchMap: View {
+  let format: FilmFormat
+  /// Points a millimetre.
+  static let scale = 2.62
+  /// The film's piece past the shots, either side, in millimetres.
+  static let pastMM = 2.0
+  static let tab = 15.0
+  private var filmHeight: Double { 61.5 * Self.scale }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 0) {
         ForEach(StitchGuide.rows) { r in
-          let ours = r.format != nil && r.format == highlight
-          GridRow {
-            Text(r.name).fontWeight(ours ? .semibold : .regular)
-            Text("\(r.shots) 张")
-            Text(StitchGuide.mm(r.step))
-            Text(r.worthIt ? String(format: "多 %.1f 倍", r.gain) : "差不多，一张就好")
-              .foregroundStyle(r.worthIt ? .primary : .secondary)
-              .help(String(format: "一张拍下整个画面是 %.2f 倍，接片是约 0.6 倍：每毫米底片的像素多 %.1f 倍", r.single, r.gain))
-          }
-          .font(.system(size: 11)).monospacedDigit()
-          .foregroundStyle(ours ? Hardware.amberText : .primary)
+          piece(r)
+          Spacer(minLength: 12)
         }
+        oneShot
       }
-      if highlight.alongMM != nil, highlight != .mm135 {
-        Text("这一卷是 \(highlight.rawValue)，标成了琥珀色。").font(.system(size: 10)).foregroundStyle(.secondary)
-      }
+      Text("亮的一段是和上一张重叠的地方，App 靠它把两张对齐。细节：每毫米底片分到的像素，和把整格一张拍下比。")
+        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
+  }
+
+  private func piece(_ r: StitchGuide.Row) -> some View {
+    let ours = r.format == format, count = r.worthIt ? r.shots : 1
+    let width = (r.span + 2 * Self.pastMM) * Self.scale
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        Text(r.name).font(.system(size: 15, weight: .semibold, design: .rounded))
+        Text("\(count) 张").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(Hardware.amberText)
+        if ours {
+          Text("这一卷").font(.system(size: 10, weight: .medium)).foregroundStyle(Hardware.amberText)
+            .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Hardware.amber.opacity(0.18)))
+        }
+      }.monospacedDigit().lineLimit(1).fixedSize()
+      StitchFilmPicture(row: r, count: count).frame(width: width, height: Self.tab + filmHeight)
+      VStack(alignment: .leading, spacing: 1) {
+        if r.worthIt {
+          Text("每次挪 \(StitchGuide.mm(r.step))").foregroundStyle(.primary)
+          Text(String(format: "细节 %.1f 倍", r.gain)).foregroundStyle(.secondary)
+        } else {
+          Text("一张拍下就好").foregroundStyle(.primary)
+          Text(String(format: "分两张细节只有 %.1f 倍", r.gain)).foregroundStyle(.secondary)
+        }
+      }.font(.system(size: 11)).monospacedDigit().lineLimit(1).fixedSize()
+    }
+    .accessibilityElement(children: .combine)
+    .help(String(format: "画面长 %g mm。一张拍下整格约 %.2f 倍，", r.alongMM, r.single)
+      + (r.worthIt ? String(format: "分 %d 张约 0.6 倍，两张之间重叠 %.0f%%", r.shots, r.overlap * 100) : "分两张也才约 0.6 倍"))
+  }
+
+  /// One shot of the camera on the film, to the same scale.
+  private var oneShot: some View {
+    let w = StitchGuide.fieldMM * Self.scale, h = StitchGuide.acrossMM * Self.scale
+    return VStack(alignment: .leading, spacing: 5) {
+      Text("一次拍下").font(.system(size: 13, weight: .medium)).frame(height: 18, alignment: .bottom)
+      HStack(spacing: 7) {
+        VStack(spacing: 2) {
+          Text("相机画幅").foregroundStyle(.secondary)
+          Text("36 × 24 mm").fontWeight(.medium)
+          Text("约 0.6 倍").foregroundStyle(.secondary)
+        }
+        .frame(width: w, height: h)
+        .background(RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(StitchFilmPicture.colours[0], lineWidth: 2))
+        VStack(alignment: .leading, spacing: 1) {
+          Text("\(StitchGuide.mm(StitchGuide.acrossMM))")
+          Text("横跨片宽").foregroundStyle(.secondary)
+        }.fixedSize()
+      }.padding(.top, Self.tab + (61.5 - StitchGuide.acrossMM) / 2 * Self.scale)
+      Text("\(StitchGuide.mm(StitchGuide.fieldMM))，沿胶片").padding(.top, (61.5 - StitchGuide.acrossMM) / 2 * Self.scale)
+    }
+    .font(.system(size: 11)).monospacedDigit()
+    .accessibilityElement(children: .combine)
   }
 }
 
-/// A strip of 120 with one picture on it and the shots that take it in, each a third over the last.
-struct StitchTilesPicture: View {
+/// A piece of film with one picture on it and the shots that take it in, to scale.
+struct StitchFilmPicture: View {
   let row: StitchGuide.Row
+  let count: Int
+  /// The shots in turn, so that one's edges are told from the next's.
+  static let colours = [Color(red: 1, green: 0.7, blue: 0.1), Color(red: 0.21, green: 0.76, blue: 1)]
   var body: some View {
     Canvas { g, size in
-      let span = row.span, scale = (size.width - 24) / span
-      let film = CGRect(x: 4, y: 26, width: size.width - 8, height: size.height - 40)
-      g.fill(Path(film), with: .color(Color(red: 0.62, green: 0.36, blue: 0.2).opacity(0.55)))
-      let picture = CGRect(x: 12 + 2 * scale, y: film.minY + 5, width: row.alongMM * scale, height: film.height - 10)
-      g.fill(Path(picture), with: .color(.black.opacity(0.38)))
-      let field = StitchGuide.fieldMM * scale
-      let amber = Hardware.amberText
-      for k in 0..<row.shots {
-        let x = 12 + Double(k) * row.step * scale
-        let lift = Double(k % 2) * 4
-        let shot = CGRect(x: x, y: film.minY - 3 - lift, width: field, height: film.height + 6)
-        if k > 0 {
-          let previous = 12 + Double(k - 1) * row.step * scale
-          let shared = CGRect(x: x, y: film.minY, width: previous + field - x, height: film.height)
-          g.fill(Path(shared), with: .color(amber.opacity(0.22)))
-        }
-        g.stroke(Path(roundedRect: shot, cornerRadius: 3), with: .color(amber), lineWidth: 1.5)
-        g.draw(Text("\(k + 1)").font(.system(size: 11, weight: .semibold)).foregroundColor(amber),
-               at: CGPoint(x: shot.midX, y: shot.minY - 9))
+      let mm = StitchMap.scale, top = StitchMap.tab
+      let film = CGRect(x: 0, y: top, width: size.width, height: size.height - top)
+      g.fill(Path(roundedRect: film, cornerRadius: 1.5), with: .color(Color(white: 0.05)))
+      let first = StitchMap.pastMM * mm
+      let picture = CGRect(x: first + StitchGuide.endMM * mm, y: film.midY - 28 * mm, width: row.alongMM * mm, height: 56 * mm)
+      g.drawLayer { Self.scene(&$0, in: picture, mm: mm) }
+      // One shot takes it all in from a little further off.
+      let field = (count == 1 ? row.span : StitchGuide.fieldMM) * mm
+      let edges = (0..<count).map { first + Double($0) * (count == 1 ? 0 : row.step) * mm }
+      for k in edges.indices.dropFirst() {
+        let shared = CGRect(x: edges[k], y: picture.minY, width: edges[k - 1] + field - edges[k], height: picture.height)
+        g.fill(Path(shared), with: .color(.white.opacity(0.24)))
       }
-      // The way the film moves under the camera that stays.
-      var arrow = Path()
-      let y = size.height - 6, right = size.width - 40, left = size.width - 110
-      arrow.move(to: CGPoint(x: right, y: y)); arrow.addLine(to: CGPoint(x: left, y: y))
-      arrow.move(to: CGPoint(x: left + 6, y: y - 4)); arrow.addLine(to: CGPoint(x: left, y: y)); arrow.addLine(to: CGPoint(x: left + 6, y: y + 4))
-      g.stroke(arrow, with: .color(.secondary), lineWidth: 1.2)
-      g.draw(Text("底片").font(.system(size: 10)).foregroundColor(.secondary), at: CGPoint(x: right + 16, y: y))
+      for (k, x) in edges.enumerated() {
+        let colour = Self.colours[k % 2], inset = k % 2 == 0 ? 0.75 * mm : 1.75 * mm
+        let shot = CGRect(x: x, y: film.minY + inset, width: field, height: film.height - 2 * inset)
+        g.stroke(Path(roundedRect: shot, cornerRadius: 2.5), with: .color(colour), lineWidth: 2)
+        let tab = CGRect(x: x - 1, y: 0, width: 17, height: shot.minY + 1)
+        g.fill(Path(roundedRect: CGRect(x: tab.minX, y: 0, width: tab.width, height: top), cornerRadii: .init(topLeading: 3, topTrailing: 3)), with: .color(colour))
+        g.fill(Path(CGRect(x: tab.minX, y: top - 1, width: 2, height: tab.height - top + 3)), with: .color(colour))
+        g.draw(Text("\(k + 1)").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundColor(.black),
+               at: CGPoint(x: tab.midX, y: top / 2))
+      }
     }
-    .accessibilityLabel("\(row.name) 分 \(row.shots) 张拍，每张和上一张重叠一段")
+    .accessibilityLabel(count == 1 ? "\(row.name) 一张拍下" : "\(row.name) 分 \(count) 张拍，每张和上一张重叠一段")
+  }
+
+  /// One landscape for all, in millimetres from the picture's middle: a longer format takes in
+  /// more of it, as it does from the same place with the same lens.
+  static func scene(_ g: inout GraphicsContext, in r: CGRect, mm: Double) {
+    g.clip(to: Path(r))
+    g.fill(Path(r), with: .linearGradient(
+      Gradient(stops: [.init(color: Color(red: 0.23, green: 0.29, blue: 0.35), location: 0), .init(color: Color(red: 0.55, green: 0.56, blue: 0.57), location: 0.45),
+        .init(color: Color(red: 0.79, green: 0.66, blue: 0.54), location: 0.7)]),
+      startPoint: r.origin, endPoint: CGPoint(x: r.minX, y: r.maxY)))
+    g.fill(Path(ellipseIn: CGRect(x: r.midX + 5.9 * mm, y: r.minY + 13.9 * mm, width: 6.2 * mm, height: 6.2 * mm)), with: .color(Color(red: 0.95, green: 0.89, blue: 0.77)))
+    let hills: [(base: Double, height: Double, seed: Double, colour: Color)] = [
+      (31, 5.2, 2.1, Color(red: 0.44, green: 0.5, blue: 0.53)), (36, 4.6, 5.3, Color(red: 0.3, green: 0.37, blue: 0.4)),
+      (42, 3.6, 1.1, Color(red: 0.18, green: 0.25, blue: 0.28)), (48.5, 2.4, 3.7, Color(red: 0.09, green: 0.15, blue: 0.16)),
+    ]
+    let half = r.width / mm / 2 + 1
+    for hill in hills {
+      var path = Path()
+      path.move(to: CGPoint(x: r.midX - half * mm, y: r.maxY + 2))
+      for x in stride(from: -half, through: half + 0.5, by: 0.5) {
+        var y = hill.base
+        for k in 1...10 {
+          let n = Double(k)
+          y += hill.height * pow(n, -0.95) * sin(x * 0.0527 * n + hill.seed * n * 1.7 + n * n * 0.31)
+        }
+        path.addLine(to: CGPoint(x: r.midX + x * mm, y: r.minY + y * mm))
+      }
+      path.addLine(to: CGPoint(x: r.midX + (half + 0.5) * mm, y: r.maxY + 2))
+      path.closeSubpath()
+      g.fill(path, with: .color(hill.colour))
+    }
   }
 }
